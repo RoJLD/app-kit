@@ -2,7 +2,8 @@
 // and the icons tools/make-icons.mjs draws from the manifest.
 // Then the page first (ADR-2026-12-23-page-first-reads): the app opened once shows its last data with the
 // server, the hub and the bus off.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -392,6 +393,20 @@ describe("make-icons", () => {
       expect(svg).toContain('fill="#f5f5f5"');
       expect(svg).toContain('fill="#14161a"');
       expect(readFileSync(join(dir, "icons", "icon-512.png")).readUInt32BE(16)).toBe(512);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("draws them too when it is called through a folder that is a link", () => {
+    const dir = mkdtempSync(join(tmpdir(), "make-icons-"));
+    try {
+      const m = join(dir, "manifest.webmanifest"), link = join(dir, "tools");
+      writeFileSync(m, JSON.stringify({ short_name: "Zoé", theme_color: "#f5f5f5" }));
+      symlinkSync(join(REPO, "tools"), link, "junction");
+      execFileSync(process.execPath, [join(link, "make-icons.mjs"), "--manifest", m, "--out", join(dir, "icons")]);
+      expect(readFileSync(join(dir, "icons", "icon-512.png")).readUInt32BE(16)).toBe(512);
+      rmSync(link);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

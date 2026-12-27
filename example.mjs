@@ -3,8 +3,8 @@
 //
 //   node example.mjs ../books-example
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createApp, Refused } from "./create.mjs";
 
@@ -32,7 +32,7 @@ export function followGuide(root) {
   return steps.length;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     if (process.argv.length !== 3) throw new Refused("usage: node example.mjs <new folder>");
     const root = createApp({ id: "books", folder: process.argv[2], name: "Books" });

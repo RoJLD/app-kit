@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -38,6 +38,15 @@ test("a new app has its name everywhere, its licence to choose, and the kit's li
   assert.equal(textOf(root, "vendor/hub-web-kit/LICENSE"), textOf(REPO, "LICENSE"));
   assert.match(textOf(root, ".gitignore"), /^data\/$/m);
   assert.ok(existsSync(join(root, "web/icons/icon-512.png")));
+});
+
+test("an app is made whole through a folder that is a link", () => {
+  mkdirSync(join(work, "real"));
+  symlinkSync(join(work, "real"), join(work, "link"), "junction");
+  symlinkSync(REPO, join(work, "kit-link"), "junction");
+  execFileSync(process.execPath, [join(work, "kit-link", "create.mjs"), "linked", join(work, "link", "app")]);
+  assert.ok(existsSync(join(work, "real", "app", "web/icons/icon-512.png")));
+  rmSync(join(work, "kit-link"));
 });
 
 test("a service has no page", () => {
