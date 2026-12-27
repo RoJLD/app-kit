@@ -6,8 +6,8 @@
 // drawing (shapes) with the app's own, as Plantes and Radar did.
 //   pnpm icons
 //   node tools/make-icons.mjs --manifest web/manifest.webmanifest --out web/icons
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 
@@ -183,7 +183,8 @@ export function makeIcons({ manifest, out }) {
   });
 }
 
-const main = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+// The real path, as Node names this file: called through a folder that is a link, it would otherwise draw nothing, without a word.
+const main = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (main) {
   const arg = (/** @type {string} */ flag, /** @type {string} */ fallback) => {
     const i = process.argv.indexOf(flag);

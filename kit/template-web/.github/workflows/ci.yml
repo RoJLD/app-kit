@@ -53,7 +53,11 @@ jobs:
 
   compat-prev:
     # The last release's tests on this commit's code: what the last tag promised still holds. A test that has to
-    # change is a change of behaviour, so a minor version, said in the PR. Nothing to compare before the first tag.
+    # change is a change of behaviour, so a minor version: while package.json's version says a fix (its last number
+    # alone rose, or nothing did), a failure here fails the job; once it says a minor or a major version, the failure
+    # is a warning to read, and the job passes. A test that checks the tree's own files and not a behaviour is named in
+    # tests/compat-prev.json ({ "not_replayed": { "tests/x.test.ts": "why" } }) and is not replayed. Nothing to compare
+    # before the first tag. The hub's local runner follows the same rule (lib/ci.ps1, Invoke-CiCompatPrev; kit 0.74.1).
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.repository.private) }}
     runs-on: ubuntu-latest
     steps:
@@ -72,8 +76,14 @@ jobs:
         if: steps.prev.outputs.tag != ''
         run: |
           tag="${{ steps.prev.outputs.tag }}"
+          # Read before the tests are replaced: what this version says of the change, and what is not replayed.
+          kind="$(node -e 'const v=(s,p)=>(new RegExp("^"+p+"(\\d{1,9})\\.(\\d{1,9})\\.(\\d{1,9})$").exec(String(s))||[]).slice(1).map(Number);const a=v(process.argv[1],"v");let b=[];try{b=v(require("./package.json").version,"")}catch{}console.log(a.length&&b.length?(b[0]>a[0]?"major":b[0]===a[0]&&b[1]>a[1]?"minor":"fix"):"fix")' "$tag")"
+          node -e 'const fs=require("fs");const obj=(x)=>x!==null&&typeof x==="object"&&!Array.isArray(x);let m={};if(fs.existsSync("tests/compat-prev.json")){const d=JSON.parse(fs.readFileSync("tests/compat-prev.json","utf8"));if(!obj(d)||!obj(d.not_replayed)){console.error("tests/compat-prev.json must be { \"not_replayed\": { \"tests/x.test.ts\": \"why\" } }");process.exit(1)}m=d.not_replayed}for(const [k,w] of Object.entries(m)){if(!/^tests\/[A-Za-z0-9._\/-]+$/.test(k)||k.includes("..")||typeof w!=="string"||!w.trim()){console.error("tests/compat-prev.json: "+JSON.stringify(k)+" is not a path under tests/ with its reason");process.exit(1)}console.log(k+"\t"+w.replace(/\s+/g," "))}' > "$RUNNER_TEMP/not-replayed"
           if ! git cat-file -e "$tag:tests" 2>/dev/null; then echo "$tag has no tests/: nothing to compare"; exit 0; fi
           rm -rf tests && git checkout "$tag" -- tests     # its tests only, none added since
           git checkout "$tag" -- fixtures 2>/dev/null || true
+          while IFS="$(printf '\t')" read -r file why; do rm -f -- "$file"; echo "not replayed: $file ($why)"; done < "$RUNNER_TEMP/not-replayed"
           pnpm install --frozen-lockfile
-          pnpm test
+          if pnpm test; then exit 0; fi
+          if [ "$kind" = fix ]; then echo "::error::The tests of $tag fail on this code, and package.json's version says a fix: a test that has to change is a change of behaviour, so raise the minor version."; exit 1; fi
+          echo "::warning::The tests of $tag fail on this code: a change of behaviour, which the version says (a $kind version). Read them above; the job passes."

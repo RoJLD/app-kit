@@ -73,7 +73,7 @@ describe("what is personal in a file", () => {
 
   it("leaves alone what only looks like one: a placeholder, a system's own account, a page's route, an alias", () => {
     for (const text of [`It lives in ${WIN}\\name\\app, ${HOME}user/app/ or ~/app.`, `A path like ${HOME} alone.`, `${HOME}runner/work/`, `${HOME}pwuser/app/`, `${HOME}site/wwwroot/`,
-      `${WIN}\\Administrator\\x`, `fetch("/users/profile/avatar")`, `https://api.example.com/users/octocat/repos`, `import Hero from "@${HOME}components/Hero";`, `./home/x/`, `src/pages${HOME}x`,
+      `${WIN}\\Administrator\\x`, `fetch("/users/profile/avatar")`, `https://api.example.com/users/octocat/repos`, `import Hero from "@${HOME}components/Hero";`, `./home/x/`, `src/pages${HOME}x`, // public-check:allow
       "Write to someone@example.com or bot@users.noreply.github.com.", `a@b`, `${AT}gmail.com alone`])
       expect([text, kinds(text)]).toEqual([text, []]);
   });

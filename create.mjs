@@ -8,7 +8,7 @@
 // It writes only in the folder it is given, which must be empty or not there yet. It asks nothing of the network.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -119,7 +119,8 @@ export function createApp({ id, folder, name = id, port = 8820, template = "web"
   put(root, "README.md", README({ id, name, port, web: template === "web" }));
   writeShared(root, sharedCode());
   const icons = join(root, "tools", "make-icons.mjs");
-  if (existsSync(icons)) execFileSync(process.execPath, [icons], { stdio: "ignore" });
+  // By its real path, as Node names a script: reached through a link (macOS's temporary folders), it would do nothing.
+  if (existsSync(icons)) execFileSync(process.execPath, [realpathSync(icons)], { stdio: "ignore" });
   return root;
 }
 
@@ -160,7 +161,7 @@ function main(argv) {
   console.log(`${root} is ready. Next:\n\n  cd ${JSON.stringify(root)}\n  pnpm install\n  pnpm start\n\nThen open http://127.0.0.1:${port}/${v.template === "service" ? "api/health" : ""}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     if (Number(process.versions.node.split(".")[0]) < 24) throw new Refused(`the kit needs Node.js 24 or later; this is ${process.versions.node} (https://nodejs.org)`);
     main(process.argv.slice(2));

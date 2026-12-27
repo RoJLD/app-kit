@@ -19,7 +19,7 @@ const PERSON = String.raw`(?!(?:${NOBODY})(?![\p{L}\d._-]))[\p{L}\d][\p{L}\d._-]
 /** A home folder as Windows writes it, with either slash, and as Git Bash (`/c/Users/…`) and WSL (`/mnt/c/Users/…`) do. */
 const WINDOWS_HOME = new RegExp(String.raw`(?:[A-Za-z]:|(?<![\w.])\/(?:mnt\/)?[a-z])[\\/]+Users[\\/]+${PERSON}`, "u");
 /** A home folder on Linux and macOS: `/home/<name>` or `/Users/<name>`, lowercase and capital as those systems write
- * them (so not a page's `/users/...` route), at the start of a path (so not `@/home/...` nor `src/home/...`). */
+ * them (so not a page's own route), at the start of a path (so not inside an import's or a source's). */
 const POSIX_HOME = new RegExp(String.raw`(?<![\w.@~-])\/(?:home|Users)\/${PERSON}(?![\p{L}\d._-])`, "u");
 
 /** The code that writes a key, not a key: the header closed at once, or followed by a value put in. */
