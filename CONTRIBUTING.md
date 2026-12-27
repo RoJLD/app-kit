@@ -1,0 +1,26 @@
+# Contributing
+
+Questions and problems: open an issue. Say your system, `node --version`, what you did and what you saw.
+
+For a change larger than a fix, open an issue before you write it: the kit stays small on purpose, and a piece enters it once two
+apps need it.
+
+## The checks
+
+```
+node --test tests/*.test.mjs        # create.mjs, the libraries' hashes, and every step of docs/getting-started.md
+cd kit/web
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+```
+
+The first command makes a real app and installs its dependencies, so it needs the network and a few minutes.
+
+- A change of behaviour comes with its test.
+- `kit/template/ui/vendor/` holds other people's files: never edit them.
+- A change of `kit/web/` raises the version in its `package.json`. One that asks something of the apps says so in
+  `kit/web/README.md`, « What an update can ask of the app ».
+- Tests use invented people, hosts and addresses (`example.org`).
+
+What you send is under the kit's licence, MIT.

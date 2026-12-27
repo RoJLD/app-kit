@@ -1,0 +1,4 @@
+{
+  "app": "carnet-essai",
+  "alone": { "port": 8799, "store": "data/app.db", "name": "Carnet d'essai" }
+}

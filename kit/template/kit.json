@@ -1,0 +1,6 @@
+{
+  "kit_version": "{kit_version}",
+  "app": "{id}",
+  "bucket": "data/bucket",
+  "pieces": ["install", "bucket", "devkit", "runtime", "ui"]
+}

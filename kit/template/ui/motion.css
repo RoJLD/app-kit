@@ -1,0 +1,64 @@
+/* The hub kit's motion (kit 0.24.0, ADR-072): the behaviours the kit's
+   motion tokens were made for (tokens.css), the same for the same action in every app and on the hub page. Load it
+   after tokens.css and base.css; ui/motion.js drives the same behaviours from a script (hubui.enter, leave, open,
+   close, morph, skeleton). Every rule sits in :where(), so an app's own rule wins. base.css already holds .enter and
+   .leave (a fade from a small shift), an opened dialog entering the same way, and every animation and transition off
+   under prefers-reduced-motion; this file adds:
+   - .grow and .shrink: a box that grows from its origin (--ui-origin, a transform-origin) and shrinks back to it;
+   - .drawer with data-side="right|left|bottom|top": a panel on an edge that slides in from that edge;
+   - .ui-skel and its lines: a skeleton the size of the content that comes, pulsing slowly, never shifting the page;
+   - the View Transitions' pseudo-elements on the tokens (hubui.morph: a tile that becomes its card). */
+
+/* ---- Grow from an origin, shrink back to it. hubui.open sets the origin from the element that opened the box. */
+@keyframes ui-grow { from { opacity: 0; transform: scale(0.92); } }
+@keyframes ui-shrink { to { opacity: 0; transform: scale(0.92); } }
+:where(.grow) { transform-origin: var(--ui-origin, 50% 0); animation: ui-grow var(--ui-dur-slow) var(--ui-ease-enter) both; }
+:where(.shrink) { transform-origin: var(--ui-origin, 50% 0); animation: ui-shrink var(--ui-dur-fast) var(--ui-ease-leave) both; }
+
+/* ---- Drawers: a panel fixed on an edge (a <dialog class="drawer"> or any element), sliding in from that edge. */
+:where(.drawer) {
+  position: fixed; z-index: 40; box-sizing: border-box; margin: 0; padding: var(--ui-space-5);
+  max-width: 100vw; max-height: 100vh; overflow: auto;
+  background: var(--ui-panel); color: var(--ui-ink);
+  border: 0; border-radius: 0; box-shadow: 0 0 0 1px var(--ui-line), 0 8px 32px var(--ui-ring);
+}
+:where(.drawer[data-side="right"], .drawer:not([data-side])) { inset: 0 0 0 auto; width: min(420px, 100vw); height: 100%; }
+:where(.drawer[data-side="left"]) { inset: 0 auto 0 0; width: min(420px, 100vw); height: 100%; }
+:where(.drawer[data-side="bottom"]) { inset: auto 0 0 0; width: 100%; max-height: 85vh; border-radius: var(--ui-radius) var(--ui-radius) 0 0; }
+:where(.drawer[data-side="top"]) { inset: 0 0 auto 0; width: 100%; max-height: 85vh; border-radius: 0 0 var(--ui-radius) var(--ui-radius); }
+@keyframes ui-from-right { from { transform: translateX(100%); } }
+@keyframes ui-from-left { from { transform: translateX(-100%); } }
+@keyframes ui-from-bottom { from { transform: translateY(100%); } }
+@keyframes ui-from-top { from { transform: translateY(-100%); } }
+:where(.drawer[open][data-side="right"], .drawer[open]:not([data-side]), .drawer.enter[data-side="right"]) { animation: ui-from-right var(--ui-dur-slow) var(--ui-ease-enter) both; }
+:where(.drawer[open][data-side="left"], .drawer.enter[data-side="left"]) { animation: ui-from-left var(--ui-dur-slow) var(--ui-ease-enter) both; }
+:where(.drawer[open][data-side="bottom"], .drawer.enter[data-side="bottom"]) { animation: ui-from-bottom var(--ui-dur-slow) var(--ui-ease-enter) both; }
+:where(.drawer[open][data-side="top"], .drawer.enter[data-side="top"]) { animation: ui-from-top var(--ui-dur-slow) var(--ui-ease-enter) both; }
+
+/* A box hubui.open drives keeps no CSS animation of its own: the script plays it. */
+:where([data-ui-motion]) { animation: none; }
+
+/* ---- Skeletons: placeholders the size of what comes (hubui.skeleton builds them from its shape: lines, rows and
+   columns, a height or an element to match), so the content lands without moving the page. A line is a text line of
+   the body (1.5em); {lines} is a paragraph, with a <p>'s margins, its last line shorter. A slow pulse, a loop: it keeps its own duration. */
+@keyframes ui-pulse { to { opacity: 0.45; } }
+:where(.ui-skel) {
+  display: block; border-radius: var(--ui-radius-sm);
+  background: var(--ui-line);
+  animation: ui-pulse 1.2s var(--ui-ease-move) infinite alternate;
+}
+:where(.ui-skel-para) { display: flow-root; margin: 1em 0; }
+:where(.ui-skel-line) { box-sizing: content-box; height: 0.8em; padding: 0.35em 0; background-clip: content-box; }
+:where(.ui-skel-para > .ui-skel-line:last-child:not(:first-child)) { width: 60%; }
+:where(.ui-skel-block) { height: var(--ui-skel-h, 120px); }
+:where(.ui-skel-table td) { padding: var(--ui-space-2) var(--ui-space-3); border-bottom: 1px solid var(--ui-line); }
+:where([aria-busy="true"] > .ui-skel-para, [aria-busy="true"] > .ui-skel-table) { pointer-events: none; }
+
+/* ---- View transitions (hubui.morph): the morphing box on the move curve, the page's cross-fade on base. */
+::view-transition-group(*) { animation-duration: var(--ui-dur-slow); animation-timing-function: var(--ui-ease-move); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--ui-dur-base); }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  :where(.ui-skel) { animation: none; }
+}

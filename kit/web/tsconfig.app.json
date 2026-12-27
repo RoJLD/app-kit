@@ -1,0 +1,6 @@
+// The sources as an app reads them from its node_modules: TypeScript opens no .js there.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "allowJs": false, "checkJs": false },
+  "include": ["src/**/*.ts"]
+}

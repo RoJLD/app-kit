@@ -1,0 +1,5 @@
+{
+  "publicKey": null,
+  "subject": null,
+  "secret": "hub-{id}-vapid"
+}

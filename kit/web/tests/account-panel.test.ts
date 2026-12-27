@@ -1,0 +1,120 @@
+// The panel of an account's safety (client/account.js, ADR-2026-12-25-kit-account-panel), over the kit's own
+// sign-in called in memory: what a lost phone asks for, done from the device one still has. Only the document is
+// happy-dom's: its requests drop the cookie a test sets.
+import { Window } from "happy-dom";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ACCOUNTS_MIGRATION, Accounts, passkeyAuth, SIGN_IN_TRACE_MIGRATION, type WebAuthnLib } from "../src/accounts/index.ts";
+import { ACCOUNT_TEXT, mountAccount, SAYS_PASSKEY } from "../src/client/account.js";
+import { fill } from "../src/client/panel.js";
+import { createSignIn } from "../src/client/passkey.js";
+import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
+
+const ORIGIN = "http://localhost:8800";
+let host: HTMLElement, accounts: Accounts, app: Hono, jar: string, down: boolean;
+
+const ask = (async (url: string, init: RequestInit = {}) => {
+  if (down) throw new TypeError("no network");
+  return app.request(url, { ...init, headers: { ...(init.headers as Record<string, string>), origin: ORIGIN, cookie: jar } });
+}) as typeof fetch;
+const signIn = createSignIn({ fetch: ask });
+const settle = () => new Promise((ok) => setTimeout(ok, 20));
+const button = (label: string) => [...host.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent!) === label);
+const click = async (label: string) => {
+  const b = button(label);
+  if (!b) throw new Error(`no button "${label}" in ${host.textContent}`);
+  b.click();
+  await settle();
+};
+const said = () => host.querySelector("[role=status]")?.textContent;
+
+beforeEach(async () => {
+  const file = openSqlite(":memory:");
+  file.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION);
+  accounts = new Accounts(sqliteDb(file), { trace: true });
+  app = new Hono();
+  app.route("/", passkeyAuth(accounts, { origin: ORIGIN, name: "Garden", cookie: "garden", lib: {} as WebAuthnLib }).routes);
+  const key = (id: string, deviceLabel: string) => ({ id, userId: "u1", publicKey: "AQID", counter: 0, transports: [], deviceLabel });
+  await accounts.addPasskey(key("aaaaaaaa-pc", "PC Windows"), "Alice");
+  await accounts.addPasskey(key("bbbbbbbb-phone", "Android"));
+  jar = `garden_session=${await accounts.openSession("u1")}`;
+  const phone = await accounts.openSession("u1");
+  await accounts.note("sign-in", { userId: "u1", device: "Android", token: phone });
+  vi.stubGlobal("document", new Window().document);
+  document.body.innerHTML = '<section id="here" hidden></section>';
+  host = document.querySelector("#here")!;
+  down = false;
+});
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe("an account's safety", () => {
+  it("shows the keys, the devices signed in with one's own named, and what happened", async () => {
+    await mountAccount("#here", { signIn });
+    expect(host.hidden).toBe(false);
+    const rows = [...host.querySelectorAll("li")].map((li) => li.textContent!.replace(/\u00a0/g, " "));
+    expect(rows[0]).toMatch(/^PC Windows créée le /);
+    expect(rows.some((r) => /^Android depuis le .*Déconnecter$/.test(r))).toBe(true);
+    expect(rows.some((r) => /^Appareil inconnu depuis le .* · celui-ci/.test(r))).toBe(true);
+    expect(rows.at(-1)).toMatch(/ · connexion · Android$/);
+  });
+
+  it("takes the page's own words and the class of its buttons", async () => {
+    await mountAccount(host, { signIn, text: SAYS_PASSKEY, button: "btn ghost" });
+    expect(host.querySelector("h3")?.textContent).toBe("Passkeys");
+    expect([...host.querySelectorAll("button")].every((b) => b.className === "btn ghost")).toBe(true);
+    expect(Object.keys(SAYS_PASSKEY).filter((k) => !(k in ACCOUNT_TEXT))).toEqual([]);
+  });
+
+  it("signs a lost phone out", async () => {
+    await mountAccount(host, { signIn });
+    await click("Déconnecter : Android");
+    expect(said()).toBe(ACCOUNT_TEXT["close.done"]);
+    expect(await accounts.sessionsOf("u1")).toHaveLength(1);
+    expect(button("Déconnecter : Android")).toBeUndefined();
+  });
+
+  it("takes its key off after a question, and offers no removal of the last one", async () => {
+    await mountAccount(host, { signIn });
+    await click("Retirer : Android");
+    await click("Annuler");
+    expect(await accounts.passkeysOf("u1")).toHaveLength(2);
+    await click("Retirer : Android");
+    await click("Oui, retirer : Android");
+    expect((await accounts.passkeysOf("u1")).map((k) => k.deviceLabel)).toEqual(["PC Windows"]);
+    expect(await accounts.sessionsOf("u1")).toHaveLength(1);
+    expect(said()).toBe(ACCOUNT_TEXT["remove.done"]);
+    expect(button("Retirer : PC Windows")).toBeUndefined();
+    expect(host.textContent).toContain(fill(ACCOUNT_TEXT.one!));
+  });
+
+  it("ends every other session at once when there are several", async () => {
+    await accounts.openSession("u1");
+    await mountAccount(host, { signIn });
+    await click(ACCOUNT_TEXT.others!);
+    expect((await accounts.sessionsOf("u1", jar.split("=")[1])).map((s) => s.current)).toEqual([true]);
+  });
+
+  it("says a refusal in the server's words, and reads again when asked", async () => {
+    const panel = await mountAccount(host, { signIn });
+    await accounts.closeOtherSessions("u1", jar.split("=")[1]);
+    await click("Déconnecter : Android");
+    expect(host.querySelector("[role=status]")?.getAttribute("data-ui-state")).toBe("error");
+    expect(said()).toBe("Cette session n'existe plus.");
+    await accounts.addPasskey({ id: "cccccccc-tab", userId: "u1", publicKey: "AQID", counter: 0, transports: [], deviceLabel: null });
+    await panel.refresh();
+    expect(host.textContent).toContain("Appareil créée le");
+  });
+
+  it("shows nothing to somebody signed out, nor when the server is off, nor without accounts", async () => {
+    jar = "";
+    await mountAccount(host, { signIn });
+    expect([host.hidden, host.childElementCount]).toEqual([true, 0]);
+    down = true;
+    await mountAccount(host, { signIn });
+    expect(host.hidden).toBe(true);
+    await mountAccount(host, { signIn: createSignIn({ fetch: (async () => Response.json({ mode: "local", user: { id: "local" }, passkeys: [] })) as typeof fetch }) });
+    expect(host.hidden).toBe(true);
+    await expect(mountAccount("#nowhere")).rejects.toThrow("no element");
+  });
+});

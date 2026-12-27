@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.local/contracts/schemas/hub-card-1.schema.json",
+  "title": "A hub's card, hub-card-1 (GET /api/hub/card)",
+  "description": "What a hub says of itself to the menu of hubs, on its own PC only (ADR-2026-12-26-hub-card): who it is, how it is in words, how many entries of the owner's wait in it. Served by @hub/web-kit/hub/card, read by @hub/web-kit/hub/switch and lib/hubs.ps1. Words and counts, never a title or a name. Open: a reader ignores a key it does not know. `places` is a name kept for later.",
+  "type": "object",
+  "required": [
+    "v",
+    "id",
+    "label",
+    "module",
+    "version",
+    "kit_version",
+    "state",
+    "waiting",
+    "search"
+  ],
+  "properties": {
+    "v": {
+      "const": "hub-card-1"
+    },
+    "id": {
+      "description": "The app's id in Hub d'apps.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "module": {
+      "description": "Its line in its owner's own list of modules; null while it has none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kit_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "state": {
+      "type": "object",
+      "required": [
+        "tone",
+        "text"
+      ],
+      "properties": {
+        "tone": {
+          "enum": [
+            "ok",
+            "busy",
+            "bad"
+          ]
+        },
+        "text": {
+          "description": "One line, in French.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      }
+    },
+    "waiting": {
+      "description": "null when the hub does not know: never 0 for that.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "search": {
+      "description": "Whether the hub has a search.",
+      "type": "boolean"
+    }
+  }
+}

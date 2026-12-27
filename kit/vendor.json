@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "about": "The kit's vendored libraries (ADR-057): each file fetched by hub.ps1 vendor -Apply into kit/template/ui/vendor/, checked against its sha256, its licence beside it; adopt brings them to the apps, byte for byte. Vega, Vega-Lite and the CSP-safe interpreter for hubui.chart (ADR-066): the interpreter is 1.2.1, the last release with a browser (UMD) build, as 2.x ships ES modules that import vega-util by a bare name a page could only map with an inline import map, which a script-src 'self' CSP refuses. axe-core for the accessibility checks (ADR-071): the devkit loads it on the dev face's A11y button only, and hub.ps1 check -Ui -A11y runs it headless. The same format as page/vendor/vendor.json.",
+  "libraries": [
+    {
+      "name": "vega",
+      "version": "6.4.0",
+      "licence": "BSD-3-Clause",
+      "url": "https://registry.npmjs.org/vega/-/vega-6.4.0.tgz",
+      "integrity": "sha512-rHXCq2LpEWCLMjXBEj7hocY9G0/i5TGYRayGGSj06VTF4+l2IG2Z7oeZKCjWbUh/7hTE/mVhbaOPB72wCElh6g==",
+      "files": [
+        { "path": "vega/vega.min.js", "from": "package/build/vega.min.js", "sha256": "8f6a3587cf8d4f42c7e08120e3eb05d067e746d554e39d2dcf52acc0bd5ba28f" },
+        { "path": "vega/LICENSE", "from": "package/LICENSE", "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8" }
+      ]
+    },
+    {
+      "name": "vega-lite",
+      "version": "6.5.0",
+      "licence": "BSD-3-Clause",
+      "url": "https://registry.npmjs.org/vega-lite/-/vega-lite-6.5.0.tgz",
+      "integrity": "sha512-fMXF6s0MrIg0UTWnLIfeFtgSLzVhyzSKobzGrh5rhS+mL6FOYFG3m7ouJ4U23gj65EK+gl9FIIT5w7wLNaAzkA==",
+      "files": [
+        { "path": "vega-lite/vega-lite.min.js", "from": "package/build/vega-lite.min.js", "sha256": "83e215e84e308ee8688fa6503ba0f1cf8a3c05c0d61df2841a0b92bf86809e00" },
+        { "path": "vega-lite/LICENSE", "from": "package/LICENSE", "sha256": "f618900fd0d64046963b29f40590cdd1e341a2f41449f99110d82fd81fea808c" }
+      ]
+    },
+    {
+      "name": "vega-interpreter",
+      "version": "1.2.1",
+      "licence": "BSD-3-Clause",
+      "url": "https://registry.npmjs.org/vega-interpreter/-/vega-interpreter-1.2.1.tgz",
+      "integrity": "sha512-EMHLGxJ+SWfh1K/fHDRlHEZtLA/2ZNAXItYb5e8CxuAIm/Ha/3DHX/8VlvbTGIciUpuwmcKx4tVhJWlKreQ/Yw==",
+      "files": [
+        { "path": "vega-interpreter/vega-interpreter.min.js", "from": "package/build/vega-interpreter.min.js", "sha256": "ee191cf04168e0c043214cea7c4e5ef80e908daa0e757c19c8061df5f898cf89" },
+        { "path": "vega-interpreter/LICENSE", "from": "https://raw.githubusercontent.com/vega/vega/a01966e3be0dc2aa60269ab9e3f5103b0f7076da/LICENSE", "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8" }
+      ]
+    },
+    {
+      "name": "axe-core",
+      "version": "4.14.1",
+      "licence": "MPL-2.0",
+      "url": "https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz",
+      "integrity": "sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==",
+      "files": [
+        { "path": "axe-core/axe.js", "from": "package/axe.js", "sha256": "fd334aa2da229d401b8f58a11644cd1ae520d8a2418a74905988f2db940ffd4b" },
+        { "path": "axe-core/LICENSE", "from": "package/LICENSE", "sha256": "af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e" },
+        { "path": "axe-core/LICENSE-3RD-PARTY.txt", "from": "package/LICENSE-3RD-PARTY.txt", "sha256": "4f8563870d0fca38bbc3e00b6f670cb7fa9f380ba9f26a7f7d1184a6b18b1653" }
+      ]
+    }
+  ]
+}

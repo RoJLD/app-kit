@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "topic": "marche/cours",
+  "owner": "etl",
+  "written_at": "2026-12-24T21:30:00Z",
+  "usage": "personal",
+  "records": [
+    {
+      "record_id": "demo-aaa-2026-12-24",
+      "entity_id": "AAA",
+      "source_family": "F10.close",
+      "event_time": "2026-12-24T21:00:00Z",
+      "available_time": "2026-12-24T21:20:00Z",
+      "source": "Exemple",
+      "usage": "personal",
+      "price": 10,
+      "currency": "EUR",
+      "ref": "stooq:AAA.FR"
+    }
+  ]
+}

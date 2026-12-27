@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hub.local/contracts/schemas/feed-1.schema.json",
+  "title": "A feed, format 1: what Aqueduc collected on one topic, for the apps",
+  "description": "alice-data/<owner>/shared/<usage>/<topic>.json (ADR-2026-12-26-kit-feeds). Read by kit/web/src/feeds and by the apps' own code in other languages. Its objects are open: a reader ignores a key it does not know, and refuses a higher v. A record without usage reads as personal.",
+  "type": "object",
+  "required": ["v", "topic", "owner", "written_at", "usage", "records"],
+  "properties": {
+    "v": {"const": 1},
+    "topic": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$"},
+    "owner": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"},
+    "written_at": {"type": "string", "format": "utc"},
+    "usage": {"enum": ["open", "personal"]},
+    "records": {"type": "array", "items": {"$ref": "#/$defs/record"}}
+  },
+  "$defs": {
+    "record": {
+      "description": "One fact in the ETL's contract; what it measures is in keys of its own. The topic marche/cours: price (a positive number) and currency (as the source writes it: GBp, the penny, is not GBP); entity_id is the instrument, ref the reference of an app's wants the record answers, as the app wrote it.",
+      "type": "object",
+      "required": ["record_id", "entity_id", "source_family", "event_time", "available_time", "source"],
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "entity_id": {"type": "string", "minLength": 1},
+        "source_family": {"type": "string", "minLength": 1},
+        "event_time": {"type": "string", "format": "utc"},
+        "available_time": {"type": "string", "format": "utc"},
+        "source": {"type": "string", "minLength": 1},
+        "usage": {"enum": ["open", "personal"]},
+        "ref": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

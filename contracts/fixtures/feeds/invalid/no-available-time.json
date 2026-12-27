@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "topic": "marche/cours",
+  "owner": "etl",
+  "written_at": "2026-12-24T15:05:00Z",
+  "usage": "open",
+  "records": [
+    {
+      "record_id": "ecb-eur-usd-2026-12-24",
+      "entity_id": "EUR/USD",
+      "source_family": "F09.fx_reference",
+      "event_time": "2026-12-24T13:15:00Z",
+      "source": "Source : BCE",
+      "usage": "open",
+      "price": 1.1,
+      "currency": "USD"
+    }
+  ]
+}

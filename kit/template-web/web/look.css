@@ -1,0 +1,8 @@
+/* {name}'s look: its colours, written here and nowhere else (ADR-2026-12-25-kit-look). Loaded after the kit's
+   ui/*.css, under the kit's own names (/ui/tokens.css lists them), each colour by day then by night. The first palette is
+   the look without a choice. To add one: a rule here, [data-palette="<id>"], with every name of the first, and its line
+   in look.json; hub.ps1 check -Ui reads both and refuses a text that cannot be read. */
+:root, [data-palette="base"] {
+  --ui-accent: light-dark(#1b64be, #6aabf1);
+  --ui-on-accent: light-dark(#ffffff, #0b0b0b);
+}

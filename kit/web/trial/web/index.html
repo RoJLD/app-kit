@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Essai de connexion</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/ui/tokens.css">
+<link rel="stylesheet" href="/ui/base.css">
+<link rel="stylesheet" href="/trial.css">
+</head>
+<body>
+<main>
+<h1>Essai de connexion</h1>
+<p class="mute">Trois gestes avec votre empreinte, votre visage ou votre code. Rien de réel ici : tout disparaît à la fin.</p>
+<p id="say" role="status"></p>
+<ol id="steps">
+<li id="create"><h2>Créer une clé d'accès</h2><p>Le téléphone propose de l'enregistrer : acceptez.</p><button type="button" class="primary">Créer ma clé</button></li>
+<li id="back"><h2>Se reconnecter</h2><p>Vous êtes maintenant déconnecté. Revenez avec la clé.</p><button type="button" class="primary">Me connecter</button></li>
+<li id="lost"><h2>Téléphone perdu</h2><p>On fait comme si vous aviez changé de téléphone : l'organisateur vous envoie un nouveau lien, et vous créez une autre clé.</p><button type="button" class="primary">Créer une nouvelle clé</button></li>
+</ol>
+<section id="end" hidden>
+<h2>C'est fini</h2>
+<p>Le résultat est affiché sur l'ordinateur. Vous pouvez fermer cette page.</p>
+<p id="clean">Il reste deux clés « Essai de connexion » dans les mots de passe de votre téléphone : vous pouvez les supprimer.</p>
+</section>
+</main>
+<script type="module" src="/trial.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{name}</title>
+<meta name="theme-color" content="#2f5d8a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<script src="/ui/look.js" data-look="{id}"></script>
+<link rel="stylesheet" href="/ui/tokens.css">
+<link rel="stylesheet" href="/ui/base.css">
+<link rel="stylesheet" href="/ui/motion.css">
+<link rel="stylesheet" href="/look.css">
+<style>
+body{padding-block:var(--ui-space-6)}
+section{margin-block:var(--ui-space-5)}
+</style>
+</head>
+<body class="wrap">
+<h1>{name}</h1>
+<p class="mute">Une app du hub, née du kit (template web). Son serveur répond : <span id="health">…</span></p>
+<p>Première lecture : <span id="hello">…</span> <span id="hello-age" class="mute"></span></p>
+<p id="push" hidden>Notifications : <span id="push-state" role="status">…</span> <button id="push-on" type="button" hidden>Activer</button> <button id="push-off" type="button" hidden>Désactiver</button> <button id="push-test" type="button" hidden>Tester</button></p>
+<section id="alerts" aria-label="Être prévenu·e autrement" hidden></section>
+<section id="look" aria-label="Apparence"></section>
+<p data-dev-only>Mode dev : l'API est sous <code>/api/</code>, la page dans <code>web/</code>.</p>
+<script src="/ui/hubui.js"></script>
+<script src="/ui/hubui-forms.js"></script>
+<script src="/ui/motion.js"></script>
+<script src="/ui/words.js"></script>
+<script src="/ui/gestures.js"></script>
+<script src="/ui/status.js"></script>
+<script type="module" src="/app.js"></script>
+<script src="/devkit/devkit.js" data-app="{id}" data-version="0.1.0"></script>
+</body>
+</html>

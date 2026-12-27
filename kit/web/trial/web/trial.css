@@ -1,0 +1,10 @@
+main { max-width: 34rem; margin: 0 auto; padding: var(--ui-space-5) var(--ui-space-4); }
+#steps { list-style: none; margin: var(--ui-space-5) 0; padding: 0; display: grid; gap: var(--ui-space-3); }
+#steps li { background: var(--ui-panel); border: 1px solid var(--ui-line); border-radius: var(--ui-radius); padding: var(--ui-space-4); }
+#steps h2, #end h2 { font-size: var(--ui-text-lg); margin: 0; }
+#steps p { margin: var(--ui-space-2) 0 var(--ui-space-3); }
+#steps button { width: 100%; min-height: var(--ui-target); }
+#steps li:not([aria-current]) > :not(h2) { display: none; }
+#steps li:not([aria-current]) h2 { color: var(--ui-mute); }
+#steps li.done h2::after { content: " : réussi"; color: var(--ui-good-text); }
+#say:not(:empty) { background: var(--ui-panel); border-left: 4px solid var(--ui-critical); padding: var(--ui-space-3); overflow-wrap: anywhere; }
