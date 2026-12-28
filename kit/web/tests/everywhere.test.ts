@@ -1,13 +1,14 @@
 // « Erase everywhere » (../src/alone/everywhere.ts), over real folders: what goes on this computer, what stays and is only
 // named. The hub's command is played; its answer has the shape of hub.ps1 backup -Json.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Exec } from "../src/ai/node.ts";
 import { runAlone } from "../src/alone/index.ts";
 import { HUB_FOLDER } from "../src/hub/folder.ts";
+import { HAS_FILE_MODES } from "../src/testing.ts";
 
 let work: string, root: string, brain: string, hub: string, cache: string, lines: string[], backup: { code: number; out: string };
 const home = process.cwd();
@@ -101,6 +102,75 @@ it("erases the app's own folder in the brain's app-data", async () => {
   put(join(root, "kit.json"), JSON.stringify({ app: "garden", alone: { port: 18739, store: "data/app.db", folder: { env: "GARDEN_DATA", app_data: "garden" } } }));
   expect(await run("uninstall", "--erase-everywhere", "garden", "--apply")).toBe(0);
   expect([existsSync(seeds), existsSync(other)]).toEqual([false, true]);
+});
+
+// A folder closed to its own owner cannot be emptied: what a program that holds a file does under Windows.
+const closed = !HAS_FILE_MODES || process.getuid?.() === 0;
+it.skipIf(closed)("never says erased while the app's folder is still there, and leaves the list", async () => {
+  const stuck = join(root, "data", "photos");
+  put(join(stuck, "a.jpg"));
+  chmodSync(stuck, 0o500);
+  const leaving = () => readdirSync(work).find((n) => n.includes(".removed-"))!;
+  try {
+    expect(await run("uninstall", "--erase-everywhere", "garden", "--apply")).toBe(1);
+    expect(says()).toContain("NOT ALL its data is erased");
+    expect(says()).not.toContain("its data erased from this computer.");
+    const [file] = readdirSync(join(brain, "app-erased"));
+    const list = readFileSync(join(brain, "app-erased", file!), "utf8");
+    expect(list).toMatch(/^garden: taken off this computer on .*, NOT all its data erased here\./);
+    expect(list).toContain(`STILL THERE, ${join(work, leaving()).replace(homedir(), "~")}`);
+  } finally {
+    chmodSync(join(work, leaving(), "data", "photos"), 0o700);
+  }
+});
+
+it.skipIf(closed)("nor does --erase-data", async () => {
+  const stuck = join(root, "data", "photos");
+  put(join(stuck, "a.jpg"));
+  chmodSync(stuck, 0o500);
+  try {
+    expect(await run("uninstall", "--erase-data", "garden", "--apply")).toBe(1);
+    expect(says()).toMatch(/STILL THERE[\s\S]*NOT ALL its data is erased/);
+    expect(says()).not.toContain("taken off, its data erased");
+  } finally {
+    chmodSync(join(work, readdirSync(work).find((n) => n.includes(".removed-"))!, "data", "photos"), 0o700);
+  }
+});
+
+it("names the data a link leads to, which stays, and never says that all is erased", async () => {
+  const disk = join(work, "disk"), album = put(join(work, "album", "b.jpg"));
+  put(join(root, "data", "photos", "a.jpg"));
+  symlinkSync(join(work, "album"), join(root, "data", "photos", "album"), "junction");
+  expect(await run("uninstall", "--erase-everywhere", "garden")).toBe(0);
+  expect(says()).toContain(`${join(work, "album")}: its data leads there by a link`);
+  lines = [];
+  expect(await run("uninstall", "--erase-everywhere", "garden", "--apply")).toBe(0);
+  expect(existsSync(album)).toBe(true);
+  expect(says()).toContain("may still be on this computer");
+  expect(says()).not.toContain("its data erased from this computer.");
+  expect(readFileSync(join(brain, "app-erased", readdirSync(join(brain, "app-erased"))[0]!), "utf8")).toContain("NOT all its data erased here");
+
+  // The whole of data/ on another disk, as someone chose.
+  lines = [];
+  put(join(root, "package.json"), '{ "version": "1.0.0" }');
+  put(join(root, "kit.json"), JSON.stringify({ app: "garden", alone: { port: 18739, store: "data/app.db" } }));
+  const store = put(join(disk, "app.db"), "");
+  symlinkSync(disk, join(root, "data"), "junction");
+  expect(await run("uninstall", "--erase-data", "garden", "--apply")).toBe(0);
+  expect(existsSync(store)).toBe(true);
+  expect(says()).toContain(`${disk}: its data leads there by a link`);
+  expect(says()).not.toContain("taken off, its data erased");
+});
+
+it("says where an encrypted copy is, never who may open it", async () => {
+  link();
+  backup = answer({ copies: [{ name: "away", repo: "rest:https://gardener:s3same@copies.example.org:8000/garden?token=s3same", offsite: true }] }); // gitleaks:allow an invented address, whose name and password must not come out
+  await run("uninstall", "--erase-everywhere", "garden", "--apply");
+  const [file] = readdirSync(join(brain, "app-erased"));
+  for (const said of [says(), readFileSync(join(brain, "app-erased", file!), "utf8")]) {
+    expect(said).toContain("rest:https://copies.example.org:8000/garden");
+    expect(said).not.toMatch(/s3same|gardener/);
+  }
 });
 
 it("is refused without the app's name, and changes nothing", async () => {

@@ -1,8 +1,8 @@
 // The app taken off this computer (ADR-2026-12-26-kit-uninstall): its folder, its icons, its line in Windows'
 // list of apps, its entry in the hub. Its data is kept, checked, before anything goes, unless its erasure is asked by name.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import type { Exec } from "../ai/node.ts";
 import { brainHome } from "./apart.ts";
 import { Refused, rootMark, type AloneConfig } from "./config.ts";
@@ -37,6 +37,32 @@ export function filesBeside(cfg: AloneConfig): string[] {
   };
   if (existsSync(data)) walk("");
   return out;
+}
+
+/** Where the links of data/ lead, data/ itself included: the link alone goes with the folder, what it names stays. */
+export function linkedData(cfg: AloneConfig): string[] {
+  const data = join(cfg.root, "data"), out = new Set<string>();
+  const inside = (path: string, dir: string) => existsSync(dir) && (path + sep).startsWith(realpathSync(dir) + sep);
+  const leads = (at: string) => {
+    try {
+      const to = realpathSync(at);
+      if (!inside(to, cfg.root) && !(cfg.apart && inside(to, cfg.apart))) out.add(to);
+    } catch {
+      // it leads nowhere
+    }
+  };
+  const walk = (under: string) => {
+    for (const e of readdirSync(join(data, under), { withFileTypes: true })) {
+      if (!under && MARKS.has(e.name)) continue;
+      const rel = join(under, e.name);
+      if (e.isSymbolicLink()) leads(join(data, rel));
+      else if (e.isDirectory()) walk(rel);
+    }
+  };
+  if (!existsSync(data)) return [];
+  leads(data);
+  if (!out.size) walk(""); // else all of it is where data/ leads
+  return [...out];
 }
 
 /** Keeps the data outside the app's folder, and checks it there; null when there is none. */
@@ -169,6 +195,10 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   const { icons, folders } = windows ? await iconsOf(cfg, exec) : { icons: [], folders: [] };
   const beside = filesBeside(cfg).length;
   const data = existsSync(cfg.store) || beside > 0;
+  // Named and never erased: a link may lead to what serves something else.
+  const gone = c.everywhere?.here.map((h) => h.path) ?? [];
+  const linked = c.erase ? linkedData(cfg).filter((l) => !gone.some((g) => (l + sep).startsWith((existsSync(g) ? realpathSync(g) : g) + sep))) : [];
+  const stays = [...linked.map((l) => `On this computer, ${l}: its data leads there by a link, and nothing there is erased. Delete it by hand if nothing else uses it.`), ...(c.everywhere?.stays ?? [])];
   say(`${apply ? "taking off" : "would take off"} ${cfg.root}`);
   for (const i of icons) say(`  the icon ${i}`);
   if (windows) say("  its line in Windows' list of apps");
@@ -178,10 +208,12 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   else if (cfg.apart) say(`  its data stays in ${cfg.apart}: any version of the app opened here finds it again`);
   else say(`  its data is kept: ${existsSync(cfg.store) ? "the store" : "no store"} and ${beside} files beside it, in ${keptOf(cfg.app)}${existsSync(cfg.copies) ? `; the copies stay in ${cfg.copies}` : ""}`);
   for (const h of c.everywhere?.here ?? []) say(`  ${h.path}: ${h.what}`);
-  if (!c.everywhere && cfg.folder && existsSync(cfg.folder)) say(`  not touched: its data in ${cfg.folder}`);
+  const folder = !c.everywhere && cfg.folder && existsSync(cfg.folder) ? cfg.folder : null;
+  if (folder) say(`  not touched: its data in ${folder}`);
+  if (!c.everywhere) for (const l of stays) say(`  not touched. ${l}`);
   if (c.everywhere && !apply) {
     say("NOT erased by this command, to do by hand (the list is left in a file):");
-    for (const l of c.everywhere.left) say(`  [ ] ${l}`);
+    for (const l of [...stays, ...c.everywhere.left]) say(`  [ ] ${l}`);
   }
   if (!apply) return say(`a plan only: --apply does it${data && !c.erase ? `; --erase-data ${cfg.app} erases the data too, --erase-everywhere ${cfg.app} its copies and backups here as well, and says what is left elsewhere` : ""}`);
 
@@ -200,19 +232,21 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   for (const i of icons) rmSync(i, { force: true });
   for (const f of folders) if (!readdirSync(f).length) rmdirSync(f);
   if (windows) await exec("reg.exe", ["delete", entryKey(cfg), "/f"], {});
-  if (c.erase) for (const gone of [cfg.copies, cfg.apart]) if (gone) rmSync(gone, { recursive: true, force: true });
-  try {
-    rmSync(leaving, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (e) {
-    say(`some files are left in ${leaving}, to delete by hand: ${(e as Error).message}`);
-  }
+  // Each one tried, and what could not go is told: « erased » is said of nothing that is still there.
+  const own = c.erase ? [leaving, cfg.copies, ...(cfg.apart ? [cfg.apart] : [])] : [leaving];
+  const still = eraseHere([...own.map((path) => ({ path, what: "" })), ...(c.everywhere?.here ?? [])]);
   if (c.everywhere) {
-    const still = eraseHere(c.everywhere.here), left = [...still, ...c.everywhere.left];
-    say(still.length ? "taken off, but NOT ALL its data is erased from this computer:" : "taken off, its data erased from this computer. Left elsewhere, to do by hand:");
+    const left = [...still, ...stays, ...c.everywhere.left];
+    say(still.length ? "taken off, but NOT ALL its data is erased from this computer:"
+      : stays.length ? "taken off. Some of its data may still be on this computer, to look at first, then what is left elsewhere:"
+        : "taken off, its data erased from this computer. Left elsewhere, to do by hand:");
     for (const l of left) say(`  [ ] ${l}`);
-    say(`this list is in ${leaveList(cfg.app, left, now)}`);
+    say(`this list is in ${leaveList(cfg.app, left, now, !still.length && !stays.length)}`);
     if (still.length) throw new Error(`${still.length} place(s) could not be erased: see the list`);
     return;
   }
+  for (const l of still) say(c.erase ? `  [ ] ${l}` : l);
+  if (c.erase && still.length) throw new Error("taken off, but NOT ALL its data is erased from this computer: see above");
+  if (c.erase && (stays.length || folder)) return say("taken off. NOT all its data is erased: what was not touched is named above");
   say(kept ? `taken off. Its data is in ${kept}: installed again, node tools/app.mjs restore "${kept}" --apply puts it back` : `taken off${c.erase ? ", its data erased" : cfg.apart && data ? `. Its data is in ${cfg.apart}` : ""}`);
 }

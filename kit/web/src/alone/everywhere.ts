@@ -12,7 +12,9 @@ import type { Hub } from "./hub.ts";
 export interface Everywhere {
   /** On this computer, erased with the app's own data: the path and what it is. */
   here: { path: string; what: string }[];
-  /** Elsewhere, or not only this app's: each place and what is to do there. */
+  /** On this computer and not erased, as the folder may serve something else: each one named, with what to do. */
+  stays: string[];
+  /** Elsewhere: each place and what is to do there. */
   left: string[];
 }
 
@@ -29,6 +31,9 @@ const readJson = (file: string): unknown => {
     return null;
   }
 };
+
+/** A copy's address without who may open it: a name, a password or a token may be written in it. */
+const addressOf = (repo: unknown): string => String(repo).replace(/\/\/[^/]*@/, "//").replace(/\?.*$/, "");
 
 /** What the hub's backup says of this app: its folder here and its encrypted copies. Null when it does not answer. */
 async function backupOf(hub: Hub | null, app: string): Promise<HubBackup | null> {
@@ -56,7 +61,7 @@ function machinesWith(hub: Hub, app: string): { machine: string; root: string }[
 
 /** Where the app's data is, beyond its folder: what this computer erases, and what it cannot. Read before anything goes. */
 export async function placesOf(cfg: AloneConfig, hub: Hub | null): Promise<Everywhere> {
-  const { app } = cfg, here: Everywhere["here"] = [], left: string[] = [];
+  const { app } = cfg, here: Everywhere["here"] = [], stays: string[] = [], left: string[] = [];
   const add = (path: string, what: string) => { if (existsSync(path) && !here.some((h) => h.path === path)) here.push({ path, what }); };
   add(join(brainHome(), "app-copies", app), "every copy of its data, those of its other folders here too");
   if (!cfg.apart) add(apartOf(app), "the data of the app taken here as a package");
@@ -65,10 +70,10 @@ export async function placesOf(cfg: AloneConfig, hub: Hub | null): Promise<Every
   // Outside the app's folder: ours under the app's own name in the brain's folder, else maybe shared, and only named.
   if (cfg.folder && existsSync(cfg.folder)) {
     if (resolve(cfg.folder) === resolve(brainHome(), "app-data", app)) add(cfg.folder, "its data outside its folder");
-    else left.push(`On this computer, ${cfg.folder}: its data, in a folder that may serve something else. Delete it by hand if nothing does.`);
+    else stays.push(`On this computer, ${cfg.folder}: its data, in a folder that may serve something else. Delete it by hand if nothing does.`);
   }
   const common = (readJson(join(usualHubFolder(), "files.json")) as { common?: unknown } | null)?.common;
-  if (typeof common === "string" && isAbsolute(common) && existsSync(join(common, app))) left.push(`${join(common, app)}: its photos and files, in the folder common to the apps. Another computer may use the same one: delete it once no other does.`);
+  if (typeof common === "string" && isAbsolute(common) && existsSync(join(common, app))) stays.push(`${join(common, app)}: its photos and files, in the folder common to the apps. Another computer may use the same one: delete it once no other does.`);
   const secret = join(brainHome(), "secrets", `hub-${app}-vapid`);
   if (existsSync(secret)) left.push(`On this computer, ${secret}: its notification key. It holds no data; delete it if the app does not come back.`);
 
@@ -79,7 +84,7 @@ export async function placesOf(cfg: AloneConfig, hub: Hub | null): Promise<Every
   for (const c of backup?.copies ?? []) {
     if (Array.isArray(c.not_on) && c.not_on.includes(app)) continue;
     const plug = c.occasional ? "Plug it in, then run" : "Run";
-    left.push(`The encrypted copy « ${String(c.name)} », ${String(c.repo)}${c.offsite ? " (off site)" : ""}: ${limited
+    left.push(`The encrypted copy « ${String(c.name)} », ${addressOf(c.repo)}${c.offsite ? " (off site)" : ""}: ${limited
       ? `${plug} « .\\hub.ps1 backup -Apply » in the hub's folder. The app is no longer in what it sends, and its former days go with that sending.`
       : `its former days stay there, up to twelve months, and no command takes one app out. ${c.occasional ? "They go sooner only if that copy is made anew." : "Made anew elsewhere, that copy no longer has them: then delete this one."}`}`);
   }
@@ -92,7 +97,7 @@ export async function placesOf(cfg: AloneConfig, hub: Hub | null): Promise<Every
     "Cloudflare or a server, if it ever lived there: delete the app and its database there.",
     "A copy someone made by hand, a disk, a mail, an export: only its owner knows.",
   );
-  return { here, left };
+  return { here, stays, left };
 }
 
 /** Erases each place; answers those that are still there, and why. One that cannot go stops none of the others. */
@@ -107,11 +112,12 @@ export function eraseHere(here: Everywhere["here"]): string[] {
   });
 }
 
-/** Leaves the list where it outlives the app: places and gestures, nothing of the data. Answers its file. */
-export function leaveList(app: string, left: string[], now: Date): string {
+/** Leaves the list where it outlives the app: places and gestures, nothing of the data. `whole`: nothing of it stays here. Answers its file. */
+export function leaveList(app: string, left: string[], now: Date, whole: boolean): string {
   const dir = join(brainHome(), "app-erased"), file = join(dir, `${app}-${now.toISOString().slice(0, 19).replace(/[-:]/g, "")}.txt`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const lines = [`${app}: erased from this computer on ${now.toISOString().slice(0, 10)}. What is left elsewhere, to do by hand:`, "", ...left.map((l) => `[ ] ${l}`), "",
+  const day = now.toISOString().slice(0, 10);
+  const lines = [whole ? `${app}: erased from this computer on ${day}. What is left elsewhere, to do by hand:` : `${app}: taken off this computer on ${day}, NOT all its data erased here. What is left, to do by hand:`, "", ...left.map((l) => `[ ] ${l}`), "",
     "A former backup put back brings the data back with it: erase it again then.", "Once all is done, delete this file."];
   // Told by a path from the home folder, so that the list can be shown to someone.
   writeFileSync(file, lines.join("\n").replaceAll(homedir(), "~") + "\n", { encoding: "utf8", mode: 0o600 });
