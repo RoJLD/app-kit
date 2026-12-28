@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Exec } from "../src/ai/node.ts";
+import { addressOf } from "../src/alone/everywhere.ts";
 import { runAlone } from "../src/alone/index.ts";
 import { HUB_FOLDER } from "../src/hub/folder.ts";
 import { HAS_FILE_MODES } from "../src/testing.ts";
@@ -160,6 +161,50 @@ it("names the data a link leads to, which stays, and never says that all is eras
   expect(existsSync(store)).toBe(true);
   expect(says()).toContain(`${disk}: its data leads there by a link`);
   expect(says()).not.toContain("taken off, its data erased");
+});
+
+it("names a place of copies that is itself a link, or holds one: the link goes, never what is behind it", async () => {
+  const far = put(join(work, "far", "a.db")), deep = put(join(work, "deep", "b.db"));
+  mkdirSync(join(brain, "app-copies"), { recursive: true });
+  symlinkSync(join(work, "far"), join(brain, "app-copies", "garden"), "junction");
+  mkdirSync(join(brain, "app-data-kept", "garden"), { recursive: true });
+  symlinkSync(join(work, "deep"), join(brain, "app-data-kept", "garden", "old"), "junction");
+  expect(await run("uninstall", "--erase-everywhere", "garden", "--apply")).toBe(0);
+  expect([existsSync(far), existsSync(deep), existsSync(join(brain, "app-copies", "garden"))]).toEqual([true, true, false]);
+  for (const kept of ["far", "deep"]) expect(says()).toContain(`${join(work, kept)}: its data leads there by a link`);
+  expect(says()).not.toContain("its data erased from this computer.");
+});
+
+it("nor does --erase-data say erased of copies behind a link", async () => {
+  const far = put(join(work, "far", "a.db"));
+  vi.stubEnv("HUB_APP_COPIES", join(work, "copies"));
+  symlinkSync(join(work, "far"), join(work, "copies"), "junction");
+  expect(await run("uninstall", "--erase-data", "garden", "--apply")).toBe(0);
+  expect(existsSync(far)).toBe(true);
+  expect(says()).toContain(`${join(work, "far")}: its data leads there by a link`);
+  expect(says()).not.toContain("taken off, its data erased");
+});
+
+it("still says erased when a link leads to what goes too", async () => {
+  put(join(root, "data", "photos", "a.jpg"));
+  symlinkSync(join(root, "data", "photos"), join(root, "data", "album"), "junction");
+  expect(await run("uninstall", "--erase-data", "garden", "--apply")).toBe(0);
+  expect(says()).toContain("taken off, its data erased");
+});
+
+it("shows of a copy's address what is known to be safe, and of an unknown form its kind alone", () => {
+  const who = "gardener:s3same@";
+  const shown: [string, string][] = [
+    ["E:\\copies\\hub", "E:\\copies\\hub"], ["/srv/copies", "/srv/copies"],
+    [`rest:https://${who}copies.example.org:8000/garden/?token=s3same#s3same`, "rest:https://copies.example.org:8000/garden/"],
+    [`sftp://${who}copies.example.org:22//srv/garden`, "sftp://copies.example.org:22//srv/garden"],
+    ["sftp:gardener@copies.example.org:/srv/garden", "sftp:copies.example.org:/srv/garden"],
+    // A / or an @ in the password, not encoded: nothing of it is taken for a host.
+    ["rest:https://gardener:12/s3same" + "@copies.example.org/garden", "rest:…"], ["rest:https://gardener:s3" + "@same@copies.example.org/garden", "rest:https://copies.example.org/garden"],
+    ["sftp:gardener:s3/same" + "@copies.example.org:/srv", "sftp:…"],
+    ["rclone:remote,user=gardener,pass=s3same:garden", "rclone:…"], ["s3:s3same@somewhere", "s3:…"], ["s3same", "an address not shown"],
+  ];
+  for (const [repo, said] of shown) expect(addressOf(repo)).toBe(said);
 });
 
 it("says where an encrypted copy is, never who may open it", async () => {

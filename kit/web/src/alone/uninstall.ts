@@ -39,30 +39,35 @@ export function filesBeside(cfg: AloneConfig): string[] {
   return out;
 }
 
-/** Where the links of data/ lead, data/ itself included: the link alone goes with the folder, what it names stays. */
-export function linkedData(cfg: AloneConfig): string[] {
-  const data = join(cfg.root, "data"), out = new Set<string>();
-  const inside = (path: string, dir: string) => existsSync(dir) && (path + sep).startsWith(realpathSync(dir) + sep);
-  const leads = (at: string) => {
+/**
+ * Where links lead out of what is erased: the app's folder, its data/, and `erased`, the other places that go. A link is erased,
+ * never what it names, and a place that is itself a link erases nothing of what is behind it.
+ */
+export function linkedData(cfg: AloneConfig, erased: string[]): string[] {
+  const data = join(cfg.root, "data"), found = new Set<string>();
+  const isLink = (at: string) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  const real = (at: string) => {
     try {
-      const to = realpathSync(at);
-      if (!inside(to, cfg.root) && !(cfg.apart && inside(to, cfg.apart))) out.add(to);
+      return realpathSync(at);
     } catch {
-      // it leads nowhere
+      return null; // it leads nowhere
     }
   };
-  const walk = (under: string) => {
-    for (const e of readdirSync(join(data, under), { withFileTypes: true })) {
-      if (!under && MARKS.has(e.name)) continue;
-      const rel = join(under, e.name);
-      if (e.isSymbolicLink()) leads(join(data, rel));
-      else if (e.isDirectory()) walk(rel);
+  const note = (at: string) => { const to = real(at); if (to) found.add(to); };
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (dir === data && MARKS.has(e.name)) continue;
+      if (e.isSymbolicLink()) note(join(dir, e.name));
+      else if (e.isDirectory()) walk(join(dir, e.name));
     }
   };
-  if (!existsSync(data)) return [];
-  leads(data);
-  if (!out.size) walk(""); // else all of it is where data/ leads
-  return [...out];
+  if (isLink(cfg.root)) note(cfg.root);
+  for (const place of new Set([data, ...erased])) {
+    if (isLink(place)) note(place);
+    else if (existsSync(place)) walk(place);
+  }
+  const gone = [cfg.root, ...erased].filter((p) => !isLink(p)).map(real);
+  return [...found].filter((l) => !gone.some((g) => g !== null && (l + sep).startsWith(g + sep)));
 }
 
 /** Keeps the data outside the app's folder, and checks it there; null when there is none. */
@@ -196,8 +201,7 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   const beside = filesBeside(cfg).length;
   const data = existsSync(cfg.store) || beside > 0;
   // Named and never erased: a link may lead to what serves something else.
-  const gone = c.everywhere?.here.map((h) => h.path) ?? [];
-  const linked = c.erase ? linkedData(cfg).filter((l) => !gone.some((g) => (l + sep).startsWith((existsSync(g) ? realpathSync(g) : g) + sep))) : [];
+  const linked = c.erase ? linkedData(cfg, [cfg.copies, ...(cfg.apart ? [cfg.apart] : []), ...(c.everywhere?.here ?? []).map((h) => h.path)]) : [];
   const stays = [...linked.map((l) => `On this computer, ${l}: its data leads there by a link, and nothing there is erased. Delete it by hand if nothing else uses it.`), ...(c.everywhere?.stays ?? [])];
   say(`${apply ? "taking off" : "would take off"} ${cfg.root}`);
   for (const i of icons) say(`  the icon ${i}`);

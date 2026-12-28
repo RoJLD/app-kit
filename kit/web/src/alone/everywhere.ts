@@ -32,8 +32,21 @@ const readJson = (file: string): unknown => {
   }
 };
 
-/** A copy's address without who may open it: a name, a password or a token may be written in it. */
-const addressOf = (repo: unknown): string => String(repo).replace(/\/\/[^/]*@/, "//").replace(/\?.*$/, "");
+/**
+ * A copy's address without who may open it: a name, a password or a token may be written in it. A folder, an address with a
+ * host and a path, and sftp's short form are shown without them; of any other form, its kind alone.
+ */
+export function addressOf(repo: unknown): string {
+  const said = String(repo);
+  if (/^(?:[A-Za-z]:[\\/]|[\\/])/.test(said)) return said;
+  // No « @ » may be left after the host: a password with a / in it would pass for a host and a path.
+  const url = /^((?:[a-z0-9]+:)?[a-z0-9]+:\/\/)(?:[^/]*@)?((?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d+)?)((?:\/[^?#@]*)?)(?:[?#][^@]*)?$/i.exec(said);
+  if (url) return `${url[1]}${url[2]}${url[3]}`;
+  const sftp = /^sftp:(?:[^/]*@)?([a-z0-9.-]+:[^?#@]*)$/i.exec(said);
+  if (sftp) return `sftp:${sftp[1]}`;
+  const kind = /^[a-z0-9]+(?=:)/i.exec(said);
+  return kind ? `${kind[0]}:…` : "an address not shown";
+}
 
 /** What the hub's backup says of this app: its folder here and its encrypted copies. Null when it does not answer. */
 async function backupOf(hub: Hub | null, app: string): Promise<HubBackup | null> {
