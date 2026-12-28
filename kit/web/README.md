@@ -76,6 +76,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/update/node` | an app's own updates (0.41.0, ADR-2026-12-26-kit-update-notice, below): `createUpdate({ root, port })` gives `routes` (`GET` and `POST /api/app/update`), `look()` and `start()` (a look at the start, then once a day; answers what stops it). Node only (it runs `git` and `tools/app.mjs`) |
 | `@hub/web-kit/client/update` | its page's side (0.41.0), served under `/kit/update.js`: `mountUpdate({ app, text, into })` (the band, the wait, how it went; answers `{ look, stop }`), `UPDATE_TEXT` |
 | `@hub/web-kit/testing` | `memoryDb(migrationsDir)`, `fakeD1(db)` (D1 played by node:sqlite) for the app's tests; since 0.28.0 `watchWrites(db)`, `readsThatWrite(app, watch, ask)`; since 0.46.2 what differs between Windows and Linux, named once: `PYTHON` (`python` on Windows, `python3` elsewhere), `HAS_FILE_MODES` (for `it.skipIf(!HAS_FILE_MODES)`), `filesUnder(dir)` (a folder's files with `/` on every system, a link by its own name and never followed), `tryLink(target, path, type?)` (false where Windows answers EPERM, which is its answer to an account without the privilege to make links, and to a folder one may not write; `"junction"` needs no privilege) and `unportable(sources)`, the lines of test sources that hold on one system only: `python3` in a string, a link that is no junction, a file's mode in a test nothing guards, a recursive listing of names whose statement does not turn `\` into `/`. It reads lines, not the program |
+| `@hub/web-kit/testing/pages` | since 0.53.0 (ADR-2026-12-28-probe-in-kit), an app's pages tried in a browser by its own tests, without the hub: `probeApp({ root, env, examples, pages, clicks? })` starts the app's server on a free port with a throwaway store, sends it its examples, fills every field, clicks each distinct button and gives back one line per button that empties what was typed (`[]` when all is well); `clicks: true` also names the controls that do nothing. `env` says where the store goes, with `{tmp}` for the run's own folder; without `env` and `examples`, `kit.json`'s `artifact.record` gives them. **The app is kept off its owner's data**: not started without a `{tmp}` or when the sources leave one of those names unread; stopped before its examples when it started without reading each of them in `process.env` itself (a copy of the environment, or a read in a worker or a forked process alone, does not count), and before the first click when nothing was written there or when its start or its examples wrote in its own `data/`; it gets the system's variables and those of `env`, none of the owner's others, and a home folder of its own. A start is not undone: an app whose sources only write the name in a text may have opened its owner's store as it started. A store with no variable is not covered, so give each one a name: what a click writes in `data/` is reported once done, and a store elsewhere is not seen at all. One written place is enough for several names. A save the probe cannot recognise (a price sent in cents) reads as a loss: name its button in the page's `resets`. Give two examples at least of each thing a list shows. `findBrowser()`: this machine's Chrome, Chromium or Edge, or the one `HUB_A11Y_BROWSER` names; nothing is downloaded |
 | `@hub/web-kit/testing/personal` | since 0.46.2: `trackedText(repo)`, the files git tracks, as text (not `vendor/`, a lock file nor a submodule; UTF-8 or UTF-16; a picture, an archive, a database and a link keep their name alone). It answers `null` where `repo` is in no git repository, is not there, or git is not installed, and throws on any other failure of git; a text file over 20 MB, not text inside or not readable is given as `UNREAD`. `personal(sources, { allow })` gives the lines that hold the shape of a key or a token (API, GitHub, npm, AWS, Slack keys, a private key however written), a personal mail address at a consumer provider or the path of a person's home folder (Windows with either slash, Git Bash, WSL, `/home/…`, `/Users/…`; not a placeholder, a system's own account, a page's `/users/…` route), and the files of keys (`.env`, `*.pem`), as `path:line: what`, never the value. A line that holds `personal:allow`, `gitleaks:allow` or `public-check:allow` is left alone, whole; `allow` names files left alone. Shapes only: no list of names travels with the kit. It reads today's files, not the history, and a `/home/…` route of a page can look like a home folder |
 | `@hub/web-kit/testing/migrations` | since 0.46.2: `releasedMigrations(repo)`, the app's migrations against those that went out: its last release's (the newest `v<number>…` tag) and the default branch's where the work left it, both where both are there, since an installed app is updated from the default branch; read from git with nothing run. Its `problems` name a migration changed or removed since, and a new one ordered before them: an installed store keeps the names of the migrations it ran, not their text. `null` when neither can be told (a shallow checkout), or, for an app without a tag, on the default branch's own commit with nothing changed |
 | `@hub/web-kit/testing/mqtt` | since 0.46.2, for an app's tests of its bus: `FakeBroker` (and its `FakeClient`), an in-memory stand-in for the `mqtt` package: `mqtt.connect`, retained messages (an empty one clears its topic, as a broker does), the filters `+` and `#`, `down` to play a broker that is off, `send`, `state`, `route`, `log`. |
@@ -88,6 +89,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
+| `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
 
 ## The last reads (the page)
 
@@ -369,7 +371,7 @@ view.update(place, { sun: sunDirection({ latitude: 48.85, nord: place.nord ?? 0 
 - three.js is a dev dependency of the kit, for its tests; the app pins, serves and licenses its own.
 - `move(items)` puts the items elsewhere without drawing the walls again; `itemAt(clientX, clientY)` says which one is at a
   point of the page, `highlight(id)` puts it forward.
-- With a service worker, put `/kit/lieux.js` and the eight other `/kit/lieux-*.js` in its `SHELL`: `lieux-view.js` imports
+- With a service worker, put `/kit/lieux.js` and the nine other `/kit/lieux-*.js` in its `SHELL`: `lieux-view.js` imports
   all of them but `lieux-sun.js`.
 
 ### Dressed (kit 0.41.0, ADR-2026-12-25-lieux-dressed-view)
@@ -404,6 +406,38 @@ stage.facing(camera.position);        // on the plan too: take away what `group`
   doors keeps their angles itself and sets them after each `build`: never by looking for a turned group in the scene.
 - Nothing of this is stored by the kit, and `lieux/v1` has no new field: an app keeps its looks and its dress under `ext.<app id>`.
 - The renderer is the app's: Theatre's colours need `ACESFilmicToneMapping` and an exposure of 1.12, as `createView` sets.
+
+### How fine (kit 0.78.0, ADR-2026-12-27-lieux-quality-levels)
+
+| Level | What it draws | For |
+|---|---|---|
+| `leger` (the default) | the image as before | a small device, a headset |
+| `equilibre` | reflections of a room and a sky, relief on the boards and the walls, floors that shine a little, finer sun shadows | most screens |
+| `beau` | the same, with shadows in the corners and under the furniture; at rest, 24 images are averaged: soft sun shadows, clean edges | a computer with a graphics card |
+
+```js
+const view = createView(THREE, el, { dressed: true, quality: "beau", effects: { GTAOPass } });
+view.quality("equilibre"); // a setting of the app; view.quality() answers the level
+```
+
+- `effects` is three.js's own `GTAOPass`, of the same version as the app's three.js. The app serves
+  `examples/jsm/postprocessing/GTAOPass.js` and the files it imports, their `from "three"` pointing at the app's copy, and
+  can import them when « beau » is chosen only. Without it, `beau` is drawn as `equilibre`.
+- The level is the app's setting, kept by the app, best per device: the kit neither stores it nor guesses it.
+- `beau` asks for a frame only until its 24 images are done, then nothing runs. Anything that moves starts it again.
+- An app with its own renderer calls `createQuality` once its lights are in the scene:
+
+```js
+const quality = createQuality(THREE, { renderer, scene, camera, sun: lighting.sun, even: lighting.hemi, effects });
+quality.set("beau");
+// after each `lighting.light(...)`, and after a `build` or new items
+quality.light(); quality.matter();
+quality.draw();                       // in the place of renderer.render(scene, camera)
+while (quality.refine()) await frame(); // while nothing moves: one image more each time, false once done
+```
+
+- `userData.flat = true` on a mesh keeps its drawing without relief (a lawn, a poster). An overlay drawn after `draw` stays
+  the app's; `again()` draws the last image once more, for a copy of the canvas.
 
 ## The AI entry (`@hub/web-kit/ai`, ADR-027)
 
@@ -970,7 +1004,7 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 | `place` | where the app lives, and the move: « Where an app lives » below (0.37.0) |
 | `copy` | a checked copy of the store, now, in the brain's `app-copies/<app>/`, outside the app's folder (0.38.0; the ones made before stay in `data/backups/`, still read). Every 28 days the newest is restored apart to prove it, and `status` says when (`--daily`: the day's, unless it is made; the app on Cloudflare: its data brought here). The copies are their owner's alone (0700, 0600; since 0.27.5, each command closes the older ones too); under Windows they have the rights of the folder the app is in |
 | `update` | what the published `main` brings; `--apply` copies the data, takes it, builds, starts it and asks for its health. Any failure brings back the former code and the former data. From its first signed version on, an app takes the newest version its owner signed and nothing else (0.46.0, hub `docs/signing.md`); before that, it says that the version is not signed |
-| `uninstall` | (0.38.0) the plan; `--apply` takes the folder, the icons and the line in Windows' list of apps off, and keeps the data in the brain's `app-data-kept/<app>/`: installed again, `restore <that folder>` gives it back. `--erase-data <app>` erases the data and its copies too. Refused when the folder holds work of yours (a change, a commit never sent) |
+| `uninstall` | (0.38.0) the plan; `--apply` takes the folder, the icons and the line in Windows' list of apps off, and keeps the data in the brain's `app-data-kept/<app>/`: installed again, `restore <that folder>` gives it back. `--erase-data <app>` erases the data and its copies too. `--erase-everywhere <app>` (0.50.0, ADR-2026-12-27-erase-everywhere) erases as well every other copy of it on this computer, the hub's daily backups included, and lists what is left elsewhere, with what to do there; the list stays in the brain's `app-erased/`. What could not be erased, or is behind a link, is named, and « erased » is not said of it (0.52.3). Refused when the folder holds work of yours (a change, a commit never sent) |
 | `link --hub <folder>` | the plan; `--apply` declares this folder to the hub (`hub.ps1 config`), which then leaves its updates to this command. Refused when the hub opens the app from another folder, whose data is its own, or has no machine file for this computer yet: the refusal names the file to write |
 | `unlink` | the plan; `--apply` takes the folder off the hub |
 | `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access me --apply` closes it at once. `access key`: another way in for the owner |

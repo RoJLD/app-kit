@@ -40,7 +40,8 @@ function appName(): string {
 // The app's store: SQLite in data/ (out of git), its migrations applied at each start. The app's data is its owner's
 // alone on a machine other people use too.
 privateData(REPO);
-const raw = openSqlite(join(REPO, "data", "app.db"));
+// {env_id}_DB names another file: tests/pages.test.ts starts the app on a throwaway one.
+const raw = openSqlite(process.env["{env_id}_DB"] || join(REPO, "data", "app.db"));
 migrate(raw, join(REPO, "migrations"));
 const db = sqliteDb(raw);
 // The devkit's Backlog panel (ADR-032): GET /api/hub/dev, the brain's reads for this app's project, on
