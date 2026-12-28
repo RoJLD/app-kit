@@ -5,7 +5,7 @@
 //   node tools/app.mjs restore [<copy>] [--apply]
 //   node tools/app.mjs place [here | network | cloudflare | server | key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply | --rehearse]
 //   node tools/app.mjs update [--apply [--expect <commit>]]
-//   node tools/app.mjs uninstall [--erase-data <app>] [--apply]
+//   node tools/app.mjs uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply]
 //   node tools/app.mjs link --hub <hub folder> [--apply] | unlink [--apply]
 //   node tools/app.mjs access [me | private | internet | key] [--at <https address>] [--name <your name>] [--apply]
 //
@@ -20,6 +20,7 @@ import { access, accessLine, ownerKeyOf } from "./access.ts";
 import { apartOf, isPackage, putApart } from "./apart.ts";
 import { readConfig, readLink, Refused, writeLink, type AloneConfig } from "./config.ts";
 import { closeCopies, copiesOf, copyFolder, copyStore, dailyCopy, folderCopiesOf, proveCopy, readMarks } from "./copies.ts";
+import { placesOf } from "./everywhere.ts";
 import { filesBeside, keptData, register, uninstall } from "./uninstall.ts";
 import { closeData } from "./private.ts";
 import { copyFromPlace, firstStart, place, readPlace, restore, type PlaceContext } from "./place.ts";
@@ -43,7 +44,7 @@ export interface AloneOptions {
   addressWaitMs?: number;
 }
 
-const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|private|internet|key] [--at <https address>] [--name <your name>] [--apply]";
+const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|private|internet|key] [--at <https address>] [--name <your name>] [--apply]";
 
 /* v8 ignore start: real windows, opened by hand only */
 function showPage(url: string): void {
@@ -72,7 +73,7 @@ export async function runAlone(root: string, argv: readonly string[], options: A
       parsed = parseArgs({
         args: [...argv],
         allowPositionals: true,
-        options: { apply: { type: "boolean" }, "no-window": { type: "boolean" }, icon: { type: "boolean" }, port: { type: "string" }, hub: { type: "string" }, machine: { type: "string" }, at: { type: "string" }, name: { type: "string" }, from: { type: "string" }, daily: { type: "boolean" }, "erase-data": { type: "string" }, rehearse: { type: "boolean" }, expect: { type: "string" }, gone: { type: "boolean" } },
+        options: { apply: { type: "boolean" }, "no-window": { type: "boolean" }, icon: { type: "boolean" }, port: { type: "string" }, hub: { type: "string" }, machine: { type: "string" }, at: { type: "string" }, name: { type: "string" }, from: { type: "string" }, daily: { type: "boolean" }, "erase-data": { type: "string" }, "erase-everywhere": { type: "string" }, rehearse: { type: "boolean" }, expect: { type: "string" }, gone: { type: "boolean" } },
       });
     } catch (e) {
       throw new Refused(`${(e as Error).message} (${USAGE})`);
@@ -94,7 +95,7 @@ export async function runAlone(root: string, argv: readonly string[], options: A
       cfg, exec, platform, show, say: (l) => say(`${cfg.app}: ${l}`), waitMs, addressWaitMs,
       hub: link ? new Hub(link, exec, platform) : null,
       apply: v.apply === true, window: v["no-window"] !== true, hubFolder: v.hub, machine: v.machine, what: positionals[1], at: v.at, name: v.name,
-      from: v.from, daily: v.daily === true, erase: v["erase-data"], rehearse: v.rehearse === true, expect: v.expect, gone: v.gone === true,
+      from: v.from, daily: v.daily === true, erase: v["erase-everywhere"] ?? v["erase-data"], everywhere: v["erase-everywhere"] !== undefined, rehearse: v.rehearse === true, expect: v.expect, gone: v.gone === true,
     };
     if (command !== "status" && (await recover(cfg, ctx))) {
       ctx.say("the version from before the update is back");
@@ -129,8 +130,9 @@ async function setApart(cfg: AloneConfig, move: boolean, exec: Exec, platform: s
     say(`its data stays in ${join(cfg.root, "data")} while it runs from elsewhere: stop it, then open it again`);
     return false;
   }
-  const { done, why } = putApart(cfg.root, apartOf(cfg.app), holds);
+  const { done, why, left } = putApart(cfg.root, apartOf(cfg.app), holds);
   if (done === "moved") say(`its data is now in ${apartOf(cfg.app)}: deleting this folder leaves it`);
+  if (left) say(`a former copy of it could not be erased, and is in ${left}`);
   if (done === "kept") say(`ITS DATA IS IN THIS FOLDER, and goes with it: ${why}`);
   return done !== "kept";
 }
@@ -155,6 +157,7 @@ interface Context {
   from: string | undefined;
   daily: boolean;
   erase: string | undefined;
+  everywhere: boolean;
   rehearse: boolean;
   gone: boolean;
   /** update: the only version to take, the one the person saw in the app's page. */
@@ -330,7 +333,8 @@ const commands: Record<string, (c: Context) => Promise<void>> = {
     const { cfg, exec, platform, say, apply, erase } = c;
     const { place: where, origin } = readPlace(cfg);
     if (where !== "here") throw new Refused(`the app lives at ${origin}: place here --apply first, or its way back goes with this folder`);
-    await uninstall({ cfg, exec, platform, say, apply, erase, stop: () => stopAll(c), unlink: c.hub ? () => commands.unlink!(c) : null });
+    const everywhere = c.everywhere && erase === cfg.app ? await placesOf(cfg, c.hub) : null;
+    await uninstall({ cfg, exec, platform, say, apply, erase, everywhere, stop: () => stopAll(c), unlink: c.hub ? () => commands.unlink!(c) : null });
   },
 
   async link(c) {

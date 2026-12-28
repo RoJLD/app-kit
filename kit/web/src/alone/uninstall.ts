@@ -8,6 +8,7 @@ import { brainHome } from "./apart.ts";
 import { Refused, rootMark, type AloneConfig } from "./config.ts";
 import { copyStoreTo } from "./copies.ts";
 import { contentOfFile, differences } from "./dump.ts";
+import { eraseHere, leaveList, type Everywhere } from "./everywhere.ts";
 import { answering } from "./server.ts";
 
 /** What is under data/ and is no data: this copy's own marks, and what the kit makes again. */
@@ -152,6 +153,8 @@ export interface UninstallContext {
   apply: boolean;
   /** The app's name, typed: its data is erased too. */
   erase: string | undefined;
+  /** Erased everywhere it can be from here (./everywhere.ts): the places, read before anything goes; null: this folder's data alone. */
+  everywhere: Everywhere | null;
   stop: () => Promise<unknown>;
   /** Takes the folder off the hub it is linked to; null when there is none. */
   unlink: (() => Promise<void>) | null;
@@ -174,8 +177,13 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   else if (c.erase) say(`  ITS DATA, for good: ${existsSync(cfg.store) ? "the store" : "no store"}, ${beside} files beside it${existsSync(cfg.copies) ? `, and the copies in ${cfg.copies}` : ""}`);
   else if (cfg.apart) say(`  its data stays in ${cfg.apart}: any version of the app opened here finds it again`);
   else say(`  its data is kept: ${existsSync(cfg.store) ? "the store" : "no store"} and ${beside} files beside it, in ${keptOf(cfg.app)}${existsSync(cfg.copies) ? `; the copies stay in ${cfg.copies}` : ""}`);
-  if (cfg.folder && existsSync(cfg.folder)) say(`  not touched: its data in ${cfg.folder}`);
-  if (!apply) return say(`a plan only: --apply does it${data && !c.erase ? `; --erase-data ${cfg.app} erases the data too` : ""}`);
+  for (const h of c.everywhere?.here ?? []) say(`  ${h.path}: ${h.what}`);
+  if (!c.everywhere && cfg.folder && existsSync(cfg.folder)) say(`  not touched: its data in ${cfg.folder}`);
+  if (c.everywhere && !apply) {
+    say("NOT erased by this command, to do by hand (the list is left in a file):");
+    for (const l of c.everywhere.left) say(`  [ ] ${l}`);
+  }
+  if (!apply) return say(`a plan only: --apply does it${data && !c.erase ? `; --erase-data ${cfg.app} erases the data too, --erase-everywhere ${cfg.app} its copies and backups here as well, and says what is left elsewhere` : ""}`);
 
   await c.stop();
   if ((await answering(cfg)) === "app") throw new Refused(`${cfg.app} still runs on port ${cfg.port}, started from elsewhere: stop it first`);
@@ -197,6 +205,14 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
     rmSync(leaving, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   } catch (e) {
     say(`some files are left in ${leaving}, to delete by hand: ${(e as Error).message}`);
+  }
+  if (c.everywhere) {
+    const still = eraseHere(c.everywhere.here), left = [...still, ...c.everywhere.left];
+    say(still.length ? "taken off, but NOT ALL its data is erased from this computer:" : "taken off, its data erased from this computer. Left elsewhere, to do by hand:");
+    for (const l of left) say(`  [ ] ${l}`);
+    say(`this list is in ${leaveList(cfg.app, left, now)}`);
+    if (still.length) throw new Error(`${still.length} place(s) could not be erased: see the list`);
+    return;
   }
   say(kept ? `taken off. Its data is in ${kept}: installed again, node tools/app.mjs restore "${kept}" --apply puts it back` : `taken off${c.erase ? ", its data erased" : cfg.apart && data ? `. Its data is in ${cfg.apart}` : ""}`);
 }

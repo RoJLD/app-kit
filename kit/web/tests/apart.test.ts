@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apartOf, dataIs, isPackage, moveFolder, putApart } from "../src/alone/apart.ts";
+import { apartOf, dataIs, isPackage, moveFolder, putApart, renameWhenFree } from "../src/alone/apart.ts";
 import { readConfig } from "../src/alone/config.ts";
 import { copiesOf } from "../src/alone/copies.ts";
 import { runAlone } from "../src/alone/index.ts";
@@ -147,19 +147,50 @@ describe("a package's data", () => {
     expect(existsSync(home())).toBe(true);
   });
 
+  it("waits for a folder Windows still holds, a moment and no more, and for nothing else", () => {
+    const from = join(work, "from"), to = join(work, "to");
+    mkdirSync(from);
+    let tries = 0;
+    const held = (code: string, times: number) => (a: string, b: string) => {
+      if (++tries <= times) throw Object.assign(new Error(`${code}: held`), { code });
+      renameSync(a, b);
+    };
+    renameWhenFree(from, to, 5000, held("EPERM", 3));
+    expect([tries, existsSync(from), existsSync(to)]).toEqual([4, false, true]);
+    tries = 0;
+    expect(() => renameWhenFree(to, from, 250, held("EBUSY", 1000))).toThrow("held");
+    expect([tries > 1, tries < 10, existsSync(to)]).toEqual([true, true, true]);
+    tries = 0;
+    expect(() => renameWhenFree(to, from, 5000, held("ENOSPC", 1))).toThrow("held");
+    expect(tries).toBe(1);
+  });
+
   it("goes to another disk by a compared copy, and is left whole when it cannot go", () => {
     const from = join(work, "from"), to = join(work, "to");
     mkdirSync(join(from, "photos"), { recursive: true });
     writeFileSync(join(from, "photos", "a.jpg"), "a");
-    const other = (busy: boolean) => (a: unknown, b: unknown) => {
+    const other = (busy: boolean) => (a: string, b: string) => {
       if (b === to) throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
       if (busy) throw Object.assign(new Error("in use"), { code: "EBUSY" });
-      renameSync(a as string, b as string);
+      renameSync(a, b);
     };
     expect(() => moveFolder(from, to, other(true))).toThrow("in use");
     expect([existsSync(to), existsSync(join(from, "photos", "a.jpg"))]).toEqual([false, true]);
-    moveFolder(from, to, other(false));
+    expect(moveFolder(from, to, other(false))).toBeNull();
     expect(readFileSync(join(to, "photos", "a.jpg"), "utf8")).toBe("a");
     expect(existsSync(from)).toBe(false);
+  });
+
+  it("is moved all the same when the former copy cannot be erased, and says where it is", () => {
+    const from = join(work, "from"), to = join(work, "to");
+    mkdirSync(from);
+    writeFileSync(join(from, "app.db"), "plums");
+    const far = (a: string, b: string) => {
+      if (b === to) throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+      renameSync(a, b);
+    };
+    // Before, this failure undid the link while the data was already at its new place: the app then opened empty.
+    expect(moveFolder(from, to, far, () => { throw Object.assign(new Error("held"), { code: "EPERM" }); })).toBe(`${from}.moved`);
+    expect([readFileSync(join(to, "app.db"), "utf8"), existsSync(from), existsSync(`${from}.moved`)]).toEqual(["plums", false, true]);
   });
 });

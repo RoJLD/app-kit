@@ -88,6 +88,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
+| `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
 
 ## The last reads (the page)
 
@@ -369,7 +370,7 @@ view.update(place, { sun: sunDirection({ latitude: 48.85, nord: place.nord ?? 0 
 - three.js is a dev dependency of the kit, for its tests; the app pins, serves and licenses its own.
 - `move(items)` puts the items elsewhere without drawing the walls again; `itemAt(clientX, clientY)` says which one is at a
   point of the page, `highlight(id)` puts it forward.
-- With a service worker, put `/kit/lieux.js` and the eight other `/kit/lieux-*.js` in its `SHELL`: `lieux-view.js` imports
+- With a service worker, put `/kit/lieux.js` and the nine other `/kit/lieux-*.js` in its `SHELL`: `lieux-view.js` imports
   all of them but `lieux-sun.js`.
 
 ### Dressed (kit 0.41.0, ADR-2026-12-25-lieux-dressed-view)
@@ -404,6 +405,38 @@ stage.facing(camera.position);        // on the plan too: take away what `group`
   doors keeps their angles itself and sets them after each `build`: never by looking for a turned group in the scene.
 - Nothing of this is stored by the kit, and `lieux/v1` has no new field: an app keeps its looks and its dress under `ext.<app id>`.
 - The renderer is the app's: Theatre's colours need `ACESFilmicToneMapping` and an exposure of 1.12, as `createView` sets.
+
+### How fine (kit 0.78.0, ADR-2026-12-27-lieux-quality-levels)
+
+| Level | What it draws | For |
+|---|---|---|
+| `leger` (the default) | the image as before | a small device, a headset |
+| `equilibre` | reflections of a room and a sky, relief on the boards and the walls, floors that shine a little, finer sun shadows | most screens |
+| `beau` | the same, with shadows in the corners and under the furniture; at rest, 24 images are averaged: soft sun shadows, clean edges | a computer with a graphics card |
+
+```js
+const view = createView(THREE, el, { dressed: true, quality: "beau", effects: { GTAOPass } });
+view.quality("equilibre"); // a setting of the app; view.quality() answers the level
+```
+
+- `effects` is three.js's own `GTAOPass`, of the same version as the app's three.js. The app serves
+  `examples/jsm/postprocessing/GTAOPass.js` and the files it imports, their `from "three"` pointing at the app's copy, and
+  can import them when « beau » is chosen only. Without it, `beau` is drawn as `equilibre`.
+- The level is the app's setting, kept by the app, best per device: the kit neither stores it nor guesses it.
+- `beau` asks for a frame only until its 24 images are done, then nothing runs. Anything that moves starts it again.
+- An app with its own renderer calls `createQuality` once its lights are in the scene:
+
+```js
+const quality = createQuality(THREE, { renderer, scene, camera, sun: lighting.sun, even: lighting.hemi, effects });
+quality.set("beau");
+// after each `lighting.light(...)`, and after a `build` or new items
+quality.light(); quality.matter();
+quality.draw();                       // in the place of renderer.render(scene, camera)
+while (quality.refine()) await frame(); // while nothing moves: one image more each time, false once done
+```
+
+- `userData.flat = true` on a mesh keeps its drawing without relief (a lawn, a poster). An overlay drawn after `draw` stays
+  the app's; `again()` draws the last image once more, for a copy of the canvas.
 
 ## The AI entry (`@hub/web-kit/ai`, ADR-027)
 
@@ -970,7 +1003,7 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 | `place` | where the app lives, and the move: « Where an app lives » below (0.37.0) |
 | `copy` | a checked copy of the store, now, in the brain's `app-copies/<app>/`, outside the app's folder (0.38.0; the ones made before stay in `data/backups/`, still read). Every 28 days the newest is restored apart to prove it, and `status` says when (`--daily`: the day's, unless it is made; the app on Cloudflare: its data brought here). The copies are their owner's alone (0700, 0600; since 0.27.5, each command closes the older ones too); under Windows they have the rights of the folder the app is in |
 | `update` | what the published `main` brings; `--apply` copies the data, takes it, builds, starts it and asks for its health. Any failure brings back the former code and the former data. From its first signed version on, an app takes the newest version its owner signed and nothing else (0.46.0, hub `docs/signing.md`); before that, it says that the version is not signed |
-| `uninstall` | (0.38.0) the plan; `--apply` takes the folder, the icons and the line in Windows' list of apps off, and keeps the data in the brain's `app-data-kept/<app>/`: installed again, `restore <that folder>` gives it back. `--erase-data <app>` erases the data and its copies too. Refused when the folder holds work of yours (a change, a commit never sent) |
+| `uninstall` | (0.38.0) the plan; `--apply` takes the folder, the icons and the line in Windows' list of apps off, and keeps the data in the brain's `app-data-kept/<app>/`: installed again, `restore <that folder>` gives it back. `--erase-data <app>` erases the data and its copies too. `--erase-everywhere <app>` (0.50.0, ADR-2026-12-27-erase-everywhere) erases as well every other copy of it on this computer, the hub's daily backups included, and lists what is left elsewhere, with what to do there; the list stays in the brain's `app-erased/`. Refused when the folder holds work of yours (a change, a commit never sent) |
 | `link --hub <folder>` | the plan; `--apply` declares this folder to the hub (`hub.ps1 config`), which then leaves its updates to this command. Refused when the hub opens the app from another folder, whose data is its own, or has no machine file for this computer yet: the refusal names the file to write |
 | `unlink` | the plan; `--apply` takes the folder off the hub |
 | `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access me --apply` closes it at once. `access key`: another way in for the owner |
