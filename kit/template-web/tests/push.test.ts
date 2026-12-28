@@ -10,12 +10,14 @@ import { pushKeys } from "../src/node/push-keys.ts";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string) => readFileSync(join(REPO, rel), "utf8");
+// What a migration does, its comments left out: one that went out is never changed, not even for a word the kit says otherwise.
+const statements = (sql: string) => sql.replace(/\r\n/g, "\n").replace(/^--.*\n/gm, "");
 // An app with a page of its own (a prototype's, or an installed kit's): the button is its page's choice.
 const ownPage = !read("web/index.html").includes('id="push"');
 
 describe("the push piece's files", () => {
   it("migrates the kit's table of subscriptions", () => {
-    expect(read("migrations/0001_push.sql").replace(/\r\n/g, "\n")).toBe(PUSH_MIGRATION);
+    expect(statements(read("migrations/0001_push.sql"))).toBe(statements(PUSH_MIGRATION));
   });
 
   it("shows the server's message and opens the app on a tap, in the service worker", () => {

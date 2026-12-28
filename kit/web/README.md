@@ -27,6 +27,9 @@ and the page's modules in plain JavaScript (`src/client`).
 - **From before 0.29.2: one line of the app's `install.ps1`**, `Get-PushSecretFile`'s `$name`, as in the template: with no
   name in `push.json` it looked for `hub-app-vapid`, the same for every app, so the second app of a computer got no
   notification key. A key already made stays where it is, and the phones stay subscribed.
+- **From before 0.53.1: one line in each of the app's `tests/push.test.ts` and `tests/alerts.test.ts`**, as in the
+  template. They compared the app's migration with the kit's text letter for letter, and a comment of that text has
+  changed. They now compare the statements alone. Do not edit the migration: one that went out never changes.
 
 ## What it holds
 

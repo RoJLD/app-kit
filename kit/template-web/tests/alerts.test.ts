@@ -8,12 +8,14 @@ import { ALERTS_MIGRATION } from "@hub/web-kit/alerts";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string) => readFileSync(join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
+// What a migration does, its comments left out: one that went out is never changed, not even for a word the kit says otherwise.
+const statements = (sql: string) => sql.replace(/^--.*\n/gm, "");
 // An app with a page of its own (a prototype's, or an installed kit's): the panel is its page's choice.
 const ownPage = !read("web/index.html").includes('id="alerts"');
 
 describe("the alerts piece's files", () => {
   it("migrates the kit's table of ways", () => {
-    expect(read("migrations/0002_alerts.sql")).toBe(ALERTS_MIGRATION);
+    expect(statements(read("migrations/0002_alerts.sql"))).toBe(statements(ALERTS_MIGRATION));
   });
 
   it("mounts the people's ways and the owner's setting", () => {
