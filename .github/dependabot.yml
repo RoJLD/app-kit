@@ -1,0 +1,21 @@
+# The kit's own dependency updates, once a week. pnpm is in the npm ecosystem here. A template's versions are raised by hand,
+# with its test: they are what a new app starts from.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /kit/web
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
