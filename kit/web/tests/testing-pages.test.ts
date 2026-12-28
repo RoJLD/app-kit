@@ -1,0 +1,223 @@
+// An app's pages tried by its own tests (src/testing/pages.ts), on an invented app written in a temporary folder: a
+// garden whose « Water » button draws its page again. The probe itself is held by the hub's tests (tests/typing.test.mjs,
+// tests/clicks.test.mjs). Without a browser on the machine the live tests are skipped.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { findBrowser, linesOf, probeApp, removeStaleStores, startApp, withoutComments } from "../src/testing/pages.ts";
+
+const PAGE = (keep: boolean) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Garden</title></head><body><main></main><script>
+const main = document.querySelector("main");
+const draw = () => { const v = ${keep} && document.getElementById("name") ? document.getElementById("name").value : ""; main.innerHTML = '<input id="name" aria-label="name"><button>Water</button>'; if (v) document.getElementById("name").value = v; };
+main.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); });
+draw();
+</script></body></html>`;
+const SERVER = (writes: boolean) => `import { createServer } from "node:http";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const store: string = process.env.GARDEN_DB || "real.json";
+if (${writes} && !existsSync(store)) writeFileSync(store, "[]");
+createServer((req, res) => {
+  if (req.method === "POST") { let b = ""; req.on("data", (d) => { b += d; }); req.on("end", () => { writeFileSync(store, JSON.stringify([...JSON.parse(readFileSync(store, "utf8")), JSON.parse(b)])); res.writeHead(201); res.end(); }); return; }
+  if (req.url === "/plants") { res.end(readFileSync(store, "utf8")); return; }
+  res.writeHead(200, { "content-type": "text/html" }); res.end(${JSON.stringify("PAGE")});
+}).listen(Number(process.argv[process.argv.indexOf("--port") + 1]), "127.0.0.1");
+`;
+
+// Each test starts a server, some a browser: the 5 s of vitest are short on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
+const made: string[] = [];
+afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
+function garden({ keep = true, writes = true, kit = {} } = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "garden-"));
+  made.push(root);
+  mkdirSync(join(root, "src", "node"), { recursive: true });
+  writeFileSync(join(root, "package.json"), '{ "type": "module" }');
+  writeFileSync(join(root, "kit.json"), JSON.stringify(kit));
+  writeFileSync(join(root, "plant.json"), '{ "name": "Fern" }');
+  writeFileSync(join(root, "src", "node", "server.ts"), SERVER(writes).replace('"PAGE"', () => JSON.stringify(PAGE(keep))));
+  return root;
+}
+const ENV = { GARDEN_DB: "{tmp}/plants.json" };
+// Running still: not gone, nor dead and not yet taken off by the system (a container's first process may never do it).
+const alive = (pid: number) => { try { process.kill(pid, 0); } catch { return false; } try { return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8")); } catch { return true; } };
+const live = it.skipIf(!findBrowser());
+
+describe("an app started for its tests", () => {
+  it("runs on a throwaway store, removed at its end, and never on its owner's", async () => {
+    const root = garden();
+    const app = await startApp({ root, env: ENV });
+    try {
+      await fetch(`${app.origin}/plants`, { method: "POST", body: '{ "name": "Ivy" }' });
+      expect(await (await fetch(`${app.origin}/plants`)).json()).toEqual([{ name: "Ivy" }]);
+    } finally {
+      await app.stop();
+    }
+    await expect(fetch(app.origin)).rejects.toThrow();
+    expect(existsSync(join(root, "real.json"))).toBe(false);
+  });
+
+  it("is not started when nothing says where its store goes, or when it never reads what says it", async () => {
+    await expect(startApp({ root: garden() })).rejects.toThrow(/^not started: nothing says where/);
+    await expect(startApp({ root: garden(), env: { OTHER_DB: "{tmp}/x" } })).rejects.toThrow(/^not started: the app's sources never read OTHER_DB/);
+    // one store misnamed beside a right one, and a name that only a comment holds
+    await expect(startApp({ root: garden(), env: { ...ENV, GARDEN_FILE: "{tmp}/files" } })).rejects.toThrow(/^not started: the app's sources never read GARDEN_FILE,/);
+    const root = garden();
+    writeFileSync(join(root, "src", "node", "server.ts"), `// GARDEN_DB\n/* GARDEN_DB */\n${SERVER(true).replace("process.env.GARDEN_DB || ", "")}`);
+    await expect(startApp({ root, env: ENV })).rejects.toThrow(/never read GARDEN_DB/);
+    expect(existsSync(join(root, "real.json"))).toBe(false);
+  });
+
+  it("is stopped when its start or its examples write in its own data/", async () => {
+    const root = garden();
+    mkdirSync(join(root, "data"));
+    writeFileSync(join(root, "data", "files.json"), "[]");
+    const file = join(root, "src", "node", "server.ts"), server = readFileSync(file, "utf8");
+    writeFileSync(file, `${server}\nwriteFileSync("data/files.json", "[1]");`);
+    await expect(startApp({ root, env: ENV })).rejects.toThrow(/^stopped before any click: data\/files\.json was written while the app started/);
+    const photo = join(root, "data", "photo.jpg");
+    writeFileSync(photo, "x");
+    writeFileSync(file, `import { rmSync } from "node:fs";\n${server}\nrmSync("data/photo.jpg", { force: true });`);
+    await expect(startApp({ root, env: ENV })).rejects.toThrow(/data\/photo\.jpg \(removed\) was written/);
+    writeFileSync(file, server.replace("res.writeHead(201)", 'writeFileSync("data/photo.txt", b); res.writeHead(201)'));
+    if (findBrowser()) await expect(probeApp({ root, env: ENV, examples: [{ path: "/plants", body: { name: "Ivy" } }] })).rejects.toThrow(/^stopped before any click: data\/photo\.txt was written by the app's examples/);
+  });
+
+  it("is started whatever its sources look like: a route's star, a worker, a fork", async () => {
+    const root = garden(), dir = join(root, "src", "node");
+    writeFileSync(join(dir, "worker.ts"), 'import { writeFileSync } from "node:fs"; import { isMainThread } from "node:worker_threads"; setTimeout(() => writeFileSync(isMainThread ? "forked" : "worked", ""), 600);');
+    writeFileSync(join(dir, "server.ts"), `import { Worker } from "node:worker_threads"; import { fork } from "node:child_process";
+const route = "/api/*";
+${SERVER(true)}
+/** Water. */
+new Worker(new URL("./worker.ts", import.meta.url));
+fork(new URL("./worker.ts", import.meta.url), { stdio: ["ignore", "ignore", "ignore", "ipc"] });`);
+    const app = await startApp({ root, env: ENV });
+    try {
+      const done = () => ["forked", "worked"].filter((n) => existsSync(join(root, n)));
+      for (let i = 0; i < 150 && done().length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(done()).toEqual(["forked", "worked"]);
+      expect(await (await fetch(`${app.origin}/plants`)).json()).toEqual([]);
+    } finally { await app.stop(); }
+  }, 30_000);
+
+  it("tells a comment from code, and names nothing when it cannot", () => {
+    const kept = (code: string) => withoutComments(code)?.includes("A_DB") ?? null;
+    for (const code of ['env.A_DB // x', 'const r = "/api/*"; env.A_DB; /** x */', 'if (/^\\/\\//.test(u)) env.A_DB', 'x.replace(/[/`"]/g, ""); env.A_DB', '`${a ? `${"}"}` : "//"}`; env.A_DB', "a / b; env.A_DB / 2", "if (!/^https?:\\/\\//.test(u)) env.A_DB"])
+      expect(kept(code), code).toBe(true);
+    for (const code of ["// env.A_DB", "/* env.A_DB */", "const r = /`/;\n// env.A_DB `", "x.split(/'/); /* env.A_DB ' */", "`${a}`; // env.A_DB", "return /`/ // A_DB", "i++ / 2; // env.A_DB / 2", "x! / 2; /* env.A_DB / */ 1"]) expect(kept(code), code).toBe(false);
+    for (const code of ["if (x) /`/.test(y);\n// env.A_DB `", "const a = 'x\nenv.A_DB", "`env.A_DB"]) expect(kept(code), code).toBe(null);
+  });
+
+  live("is not clicked when the running app never read where its store goes", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts"), server = readFileSync(file, "utf8");
+    writeFileSync(file, `${server}\nconsole.log("GARDEN_LOG is not set", { ...process.env }, Object.entries(process.env).length, JSON.stringify(process.env).length);
+process.env.SEEN = "1"; process.env.SEEN = "2"; if (process.env.SEEN !== "2") throw new Error("not set");`);
+    await expect(probeApp({ root, env: { ...ENV, GARDEN_LOG: "{tmp}/log" }, examples: [{ path: "/plants", body: {} }] })).rejects.toThrow(/^stopped before its examples: .* without reading GARDEN_LOG in/);
+    writeFileSync(file, `import { env } from "node:process";\n${server}\nconsole.log(Object.keys(env).length, Object.hasOwn(env, "GARDEN_LOG") && env.GARDEN_LOG);`);
+    expect(await probeApp({ root, env: { ...ENV, GARDEN_LOG: "{tmp}/log" } })).toEqual([]);
+  }, 120_000);
+
+  it("gets the system's variables and the test's, and a home of its own", async () => {
+    const root = garden();
+    writeFileSync(join(root, "src", "node", "server.ts"), `import { writeFileSync } from "node:fs"; import { homedir } from "node:os"; import { createServer } from "node:http";
+writeFileSync(process.env.GARDEN_DB!, "x");
+createServer((_q, s) => s.end(JSON.stringify({ home: homedir(), port: process.env.SAID, names: Object.keys(process.env) }))).listen(Number(process.argv.at(-1)), "127.0.0.1");`);
+    Object.assign(process.env, { HUB_BUS_URL: "mqtt://real", BRAIN_SECRET_X: "s", GARDEN_FILES: "/real" });
+    const app = await startApp({ root, env: { ...ENV, SAID: "{port}" } });
+    try {
+      const said = (await (await fetch(app.origin)).json()) as { home: string; port: string; names: string[] };
+      expect(said.names.filter((n) => /^(HUB_BUS|BRAIN_SECRET|GARDEN_FILES)/.test(n))).toEqual([]);
+      expect(said.home).toMatch(/app-pages-/);
+      expect(app.origin.endsWith(`:${said.port}`)).toBe(true);
+    } finally {
+      for (const k of ["HUB_BUS_URL", "BRAIN_SECRET_X", "GARDEN_FILES"]) delete process.env[k];
+      await app.stop();
+    }
+  });
+
+  it("is ended with what it started, even when it does not want to", async () => {
+    const root = garden(), pids = join(root, "pids");
+    writeFileSync(join(root, "src", "node", "server.ts"), `import { spawn } from "node:child_process";
+process.on("SIGTERM", () => {});
+const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, c.pid]));
+${SERVER(true)}`);
+    const app = await startApp({ root, env: ENV });
+    await app.stop();
+    await new Promise((r) => setTimeout(r, 300));
+    expect((JSON.parse(readFileSync(pids, "utf8")) as number[]).filter(alive)).toEqual([]);
+  }, 20_000);
+
+  it("is stopped when it wrote nothing where it was sent", async () => {
+    await expect(startApp({ root: garden({ writes: false }), env: ENV })).rejects.toThrow(/^stopped before any click/);
+    const app = await startApp({ root: garden({ writes: false }), env: {}, stateless: true });
+    await app.stop();
+  });
+
+  it("removes the folder an earlier run left, and not a recent one", async () => {
+    const [old, recent] = ["old000", "new000"].map((n) => join(tmpdir(), `app-pages-${n}`)) as [string, string];
+    for (const d of [old, recent]) { mkdirSync(d, { recursive: true }); made.push(d); }
+    utimesSync(old, 0, 0);
+    await (await startApp({ root: garden(), env: ENV })).stop();
+    expect([existsSync(old), existsSync(recent)]).toEqual([false, true]);
+  });
+
+  it("says why it did not start", async () => {
+    const root = garden();
+    writeFileSync(join(root, "src", "node", "server.ts"), 'if (process.env.GARDEN_DB) throw new Error("no water");');
+    await expect(startApp({ root, env: ENV })).rejects.toThrow(/the app did not start: [\s\S]*no water/);
+  });
+
+  it("ends by itself, its folder with it, when its test is killed", async () => {
+    const root = garden(), said = join(root, "said"), pages = pathToFileURL(join(import.meta.dirname, "..", "src", "testing", "pages.ts")).href;
+    writeFileSync(join(root, "src", "node", "server.ts"), `writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.pid, process.env.GARDEN_DB]));\n${SERVER(true)}`);
+    const runner = spawn(process.execPath, ["--input-type=module", "-e", `const { startApp } = await import(${JSON.stringify(pages)}); await startApp(${JSON.stringify({ root, env: ENV })}); console.log("up"); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "inherit"] });
+    await new Promise((r) => runner.stdout!.once("data", r));
+    runner.kill("SIGKILL");
+    const [pid, store] = JSON.parse(readFileSync(said, "utf8")) as [number, string];
+    const left = () => process.platform !== "win32" && existsSync(store);
+    for (let i = 0; i < 50 && (alive(pid) || left()); i++) await new Promise((r) => setTimeout(r, 100));
+    if (existsSync(dirname(store))) { utimesSync(dirname(store), 0, 0); removeStaleStores(); } // Windows ends the app with its test, before it can clean: a later run does
+    expect([alive(pid), existsSync(store)]).toEqual([false, false]);
+  }, 20_000);
+});
+
+describe("its pages tried", () => {
+  live("names the button that empties what was typed, and nothing once the page keeps it", async () => {
+    expect(await probeApp({ root: garden({ keep: false }), env: ENV })).toEqual(['/: a click on "Water" empties what was typed in #name']);
+    expect(await probeApp({ root: garden(), env: ENV, clicks: true })).toEqual([]);
+  }, 120_000);
+
+  live("takes its store and its examples from kit.json when the test gives none", async () => {
+    const root = garden({ kit: { artifact: { record: { env: ENV, seed: [{ post: "/plants", file: "plant.json" }] } } } });
+    expect(await probeApp({ root })).toEqual([]);
+    expect(readdirSync(root)).not.toContain("real.json");
+    expect(readFileSync(join(root, "plant.json"), "utf8")).toContain("Fern");
+  }, 120_000);
+
+  live("reads the page again after a click that loads it anew, and tries on a page that asks before it is left", async () => {
+    const page = (script: string) => {
+      const root = garden(), file = join(root, "src", "node", "server.ts");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(`<!DOCTYPE html><title>G</title><input id="name" name="name" aria-label="name"><button id="b">Go</button><script>${script}</script>`)});`));
+      return probeApp({ root, env: ENV });
+    };
+    const lost = ['/: a click on "Go" empties what was typed in #name'];
+    expect(await page("b.onclick = () => location.reload()")).toEqual(lost);
+    expect(await page("b.onclick = () => { location.search = '?name=' + name.value; }".replace("name.value", "document.getElementById('name').value"))).toEqual([]);
+    expect(await page("window.onbeforeunload = (e) => { e.preventDefault(); return 'x'; }; b.onclick = () => { document.getElementById('name').value = ''; }")).toEqual(lost);
+  }, 120_000);
+
+  live("never passes over a page it could not try", async () => {
+    const lines = await probeApp({ root: garden(), env: ENV, pages: [{ url: "/", label: "card", steps: [{ click: ".none" }] }] });
+    expect(lines).toEqual([expect.stringMatching(/^card: not tried: .*no element \.none/)]);
+  }, 120_000);
+
+  it("reads a row cut short as a line", () => {
+    const row = { page: "/", label: "/", units: 0, kinds: 0, clicked: 0, dead: [], bare: [], live: [], unclicked: [] };
+    expect(linesOf({ ...row, typing: { fields: 2, clicked: 1, lost: [], by_typing: ["#w"], skipped: [], partial: "cut" } })).toEqual(["/: changing another field empties #w", "/: cut"]);
+    expect(linesOf(row, true)).toEqual([]);
+  });
+});
