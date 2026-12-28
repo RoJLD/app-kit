@@ -36,5 +36,5 @@ test("each shape is seen, and an invented one passes", () => {
   assert.equal(found(no("someone@", "mail.com")), "a real address");
   assert.equal(found(no("https://claude.ai/co", "de/session_0123")), "a link to a private page");
   assert.equal(found(no("wi-br", "ain-x")), "a private backlog's id");
-  for (const fine of ["a@example.org", "C:/apps/my-app", "/users/profile", "wi-garden-key", "import x from '@hub/web-kit'"]) assert.equal(found(fine), null, fine);
+  for (const fine of ["a@example.org", "C:/apps/my-app", "/users/profile", "wi-garden-key", "import x from '@hub/web-kit'"]) assert.equal(found(fine), null, fine); // public-check:allow
 });

@@ -29,7 +29,9 @@ and the page's modules in plain JavaScript (`src/client`).
   notification key. A key already made stays where it is, and the phones stay subscribed.
 - **From before 0.53.1: one line in each of the app's `tests/push.test.ts` and `tests/alerts.test.ts`**, as in the
   template. They compared the app's migration with the kit's text letter for letter, and a comment of that text has
-  changed. They now compare the statements alone. Do not edit the migration: one that went out never changes.
+  changed. They now compare the statements alone. Do not edit the migration: one that went out never changes. An app that
+  also has `tests/records.test.ts` or `tests/files.test.ts` changes the same line there, where it compares a migration with
+  `RECORDS_MIGRATION` or `FILES_MIGRATION`.
 
 ## What it holds
 
