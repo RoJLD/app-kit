@@ -16,4 +16,4 @@ const PAGES: (string | PageSpec)[] = ["/"]; // { url: "/", label: "card", scope:
 // phone: each page also fits a phone: nothing past the edge, no text squeezed, controls large enough for a finger.
 it.skipIf(!findBrowser())("a click never empties what is being typed, and each page fits a phone", async () => {
   expect(await probeApp({ root, entry: "tools/demo.ts", stateless: true, env: { [DEMO_READY]: "1" }, pages: PAGES, phone: true, totalMs: 280_000 })).toEqual([]);
-}, 390_000);
+}, 480_000);

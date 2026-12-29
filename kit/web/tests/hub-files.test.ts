@@ -10,7 +10,7 @@ import { tryLink } from "../src/testing.ts";
 
 const dirs: string[] = [];
 const folder = (files: Record<string, string> = {}): string => {
-  const dir = mkdtempSync(join(tmpdir(), "hub-data-"));
+  const dir = mkdtempSync(join(tmpdir(), "hub-files-"));
   dirs.push(dir);
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
