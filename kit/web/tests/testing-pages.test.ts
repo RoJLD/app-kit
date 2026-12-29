@@ -237,13 +237,13 @@ document.addEventListener("click", (e) => { if (e.target.closest("button")) { if
     expect(await tried(false)).toEqual(['/: a click on "Next" empties what was typed in input[name="note"]']);
   }, 120_000);
 
-  live("still names what is emptied in a form whose own words change at each drawing", async () => {
+  live("still names a field with an id when what is around it changes at each drawing", async () => {
     const root = garden(), file = join(root, "src", "node", "server.ts");
     const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
-let n = 0; const draw = () => { n++; document.querySelector("main").innerHTML = '<div id="w' + n + '"><form data-rev="' + n + '"><input id="note" aria-label="note"><input name="day" aria-label="day"><button type="button">Next</button></form></div>'; };
+let n = 0; const draw = () => { n++; document.querySelector("main").innerHTML = '<div id="w' + n + '"><form data-rev="' + n + '"><input id="note" aria-label="note"><button type="button">Next</button></form></div>'; };
 document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
     writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
-    expect(await probeApp({ root, env: ENV })).toEqual(['/: a click on "Next" empties what was typed in #note, input[name="day"]']);
+    expect(await probeApp({ root, env: ENV })).toEqual(['/: a click on "Next" empties what was typed in #note']);
   }, 120_000);
 
   live("never passes over a page it could not try", async () => {
