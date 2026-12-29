@@ -64,8 +64,9 @@ export class FilesError extends Error {
 /**
  * The files of a page. The first place this page has is taken; with none, `add` says that nothing can be kept here.
  * With `records`, the files live as long as the records do: in memory when the records are (a preview, a private window),
- * and never in memory beside records that are kept, which would name files that are gone.
- * @param {{ places: readonly FilesPlace[], records?: { ready: Promise<unknown>, status(): { keeps: boolean } }, window?: any, fetch?: typeof globalThis.fetch }} options
+ * and never in memory beside records that are kept, which would name files that are gone. Their listeners are told again
+ * once the files have an address: a page drawn before shows its images without doing anything.
+ * @param {{ places: readonly FilesPlace[], records?: { ready: Promise<unknown>, status(): { keeps: boolean }, redraw?: () => void }, window?: any, fetch?: typeof globalThis.fetch }} options
  */
 export function createFiles({ places, records: beside, window = globalThis, fetch = (at, init) => globalThis.fetch(at, init) }) {
   /** This browser's storage, where a sandboxed page has none. @type {Storage | null} */
@@ -105,6 +106,16 @@ export function createFiles({ places, records: beside, window = globalThis, fetc
       if (candidate.reads?.()) reader ??= candidate;
     }
   })();
+  // (one word per records, even given here and followed)
+  /** @type {Set<() => void>} */
+  const drawn = new Set();
+  /** @param {(() => void) | undefined} redraw */
+  const redrawOnce = (redraw) => {
+    if (!redraw || drawn.has(redraw)) return;
+    drawn.add(redraw);
+    void ready.then(() => reader && redraw());
+  };
+  redrawOnce(beside?.redraw);
   const there = async () => {
     await ready;
     if (!place) throw new FilesError("Aucun fichier ne peut être gardé dans cette vue.", "nowhere");
@@ -167,13 +178,14 @@ export function createFiles({ places, records: beside, window = globalThis, fetc
      * this device a day later at least, still named by no record.
      * `also`: the files the records name in another way than `add`'s answer (a bare id, from before), so that these
      * are followed too.
-     * @param {{ subscribe(listener: () => void): () => void, status(): { state: string, replacing?: unknown }, dump(): { lists: Record<string, readonly any[]> } }} records
+     * @param {{ subscribe(listener: () => void): () => void, status(): { state: string, replacing?: unknown }, dump(): { lists: Record<string, readonly any[]> }, redraw?: () => void }} records
      * @param {{ also?: (lists: Record<string, readonly any[]>) => readonly { id: string }[] }} [options]
      * @returns {() => void} stops it
      */
     follow(records, { also } = {}) {
       /** @type {Map<string, { id: string }> | null} */
       let named = null;
+      redrawOnce(records.redraw);
       return records.subscribe(() => {
         const { state, replacing } = records.status();
         if (replacing || (named === null && state !== "saved" && state !== "saving")) return;
