@@ -303,6 +303,11 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   held everywhere so that a page never finds them out by moving.
 - **What the server took is on the device at once** (0.55.0): each write goes in the kept copy too (`reads.change`), so a server
   that stops before the next read does not bring the record of before back on the screen, nor over the new one.
+- **A sign-out right after a write does not lose it** (0.56.2): `outbox.signOut()` sends it, or keeps it for its author. From
+  0.55.0 to 0.56.1 a write waited for the browser's store before it went in the outbox, so the one made just before a
+  sign-out was lost, or was sent as the next person when that store was slow.
+- **A write refused as it is made is taken back out of the kept copy** (0.56.2), even when the server stops just after; the
+  server is then asked again.
 - **The last write that arrives wins, whole record.** Two people who change the same one at once: one is lost, and a write
   made offline can cover a newer one. Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
