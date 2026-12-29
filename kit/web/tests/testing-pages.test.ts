@@ -265,12 +265,13 @@ main.onchange = async (e) => { v = await post({ add: e.target.value }); draw(); 
 main.onclick = async (e) => { if (e.target.id === "water") { v = await post(location.pathname === "/b" ? { ...v, watered: 1 } : { watered: 1 }); draw(); } };`;
     const again = (button: string) => slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><input id="pot" type="number" aria-label="pot" value="' + v.pot + '">${button}'; };
 main.onchange = async (e) => { await post({ ...v, [e.target.id]: e.target.value }); location.reload(); }; main.onclick = () => {};`);
-    const [reloads, clicked, both, gone] = await Promise.all([again(""), again('<button id="water">Water</button>'), slowly(list, { pages: ["/", "/b"] }),
+    const [closed, reloads, clicked, both, gone] = await Promise.all([slowly(`${QUEUE.replace("draw(); }); };", "location.reload(); }); };")}`, { leaves: true }), again(""), again('<button id="water">Water</button>'), slowly(list, { pages: ["/", "/b"] }),
       slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '">'; }; main.onchange = async (e) => { await post({ name: e.target.value }); };
 main.oninput = () => { location.href = "/elsewhere?" + Math.random(); };`)]);
+    expect(closed).toContainEqual(expect.stringMatching(/^\/: (nothing was|its fields alone could not be) tried on a slow server: /));
     expect([reloads, clicked]).toEqual([[expect.stringMatching(/^\/: nothing was tried on a slow server: .* the page goes elsewhere/)], [expect.stringMatching(/^\/: nothing was tried on a slow server: .*"Water" cannot be clicked/)]]);
     expect(both).toEqual(['/b: on a slow server, what is typed in #add just after a click on "Water" is not saved']);
-    expect(gone).toEqual(["/: nothing was tried on a slow server: once its fields are filled, the page goes elsewhere or never stops sending"]);
+    expect(gone).toEqual(["/: nothing was tried on a slow server: once they are filled, the page goes elsewhere or never stops sending"]);
   }, 300_000);
 
   live("says so when the app answers from another process, that nothing slows", async () => {

@@ -29,7 +29,7 @@ export interface Slow {
   lost: { button: string; order: Order; fields: string[]; shown?: true; once?: true }[];
   skipped: string[];
   untried?: string[];
-  /** Not even its fields alone could be tried, or never calmly. */
+  /** Not even its fields alone could be tried, or never calmly, or what `leaves` asks. */
   still?: true;
   partial?: string;
 }
@@ -169,7 +169,8 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
     const alone = await run(null, "typed", false);
     if (!(await tryOne(null, "typed", alone)) && !alone) out.still = true;
     for (const l of out.lost) for (const name of l.fields) known.add(name);
-    if (leaves) await tryOne(null, "leaves", alone);
+    if (leaves && alone) await tryOne(null, "leaves", alone);
+    else if (leaves) out.still = true; // what saves by itself is not known: nothing to say of a page closed
     for (const b of buttons.filter((x) => !x.givesUp)) {
       let tried = false;
       for (const order of ["before", "after"] as const) {

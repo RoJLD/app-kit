@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launch, serve, type Cdp, type CdpEvent, type Mount } from "./browser.ts";
+import { phoneFaults } from "./phone.ts";
 import { slowPass, type Slow } from "./slow.ts";
 import { typingPass, type Sent, type Typing } from "./typing.ts";
 
@@ -50,6 +51,8 @@ export interface ProbeRequest<P extends PageSpec = PageSpec> {
   page_budget_ms?: number;
   total_ms?: number;
   phone_menu?: boolean;
+  /** In place of the clicks: each page loaded at a phone's width, and what makes it hard to use there read (./phone.ts). */
+  phone_faults?: boolean;
   /** true: the typing pass beside the clicks; "only": the typing pass alone. */
   typing?: boolean | "only";
   typing_budget_ms?: number;
@@ -83,6 +86,7 @@ export interface PageRow {
   error?: string;
   partial?: string;
   cut_menu?: string[];
+  phone?: string[];
   typing?: Typing;
   slow?: Slow;
   shot?: { file: string; sha256: string; width: number; height: number };
@@ -91,7 +95,7 @@ export interface PageRow {
 }
 export interface ProbeAnswer { kind: string; ok: boolean; error?: string; browser: string | null; targets: { name: string; pages: PageRow[] }[]; shots?: { dir: string } }
 interface Options {
-  theme: string; width: number; height: number; timeoutMs: number; phone: boolean; settleMs: number; hoverMs: number; clickMs: number;
+  theme: string; width: number; height: number; timeoutMs: number; phone: boolean; phoneFaults: boolean; settleMs: number; hoverMs: number; clickMs: number;
   perKind: number; budgetMs: number; typing: boolean | "only"; typingMs: number; slowMs: number; leaves: boolean; shots: { dir: string; fullPage: boolean; used: Set<string> } | null;
 }
 type Point = { x: number; y: number; opened?: boolean; gone?: boolean; hidden?: boolean; covered?: boolean };
@@ -394,6 +398,13 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
       if (found.error) throw new Error(`${row.label}: ${found.error}`);
       return found.units;
     };
+    if (opts.phoneFaults) {
+      await s("Emulation.setDeviceMetricsOverride", { ...PHONE, deviceScaleFactor: 1, mobile: true });
+      await s("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 }); // (pointer: coarse), as a finger
+      await load();
+      row.phone = [...(await ev(phoneFaults(page.scope))), ...(await ev(cutMenu(page.scope))).map((m: string) => `the menu hides « ${m} »`)];
+      return row;
+    }
     let units = await load();
     // What the caller reads of the page, once, at rest (before any click opens or closes a part).
     for (const [key, expression] of Object.entries(hooks.read?.(page) ?? {})) { const v = await ev(expression); if (v !== null && v !== undefined) row[key] = v; }
@@ -572,7 +583,7 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
   const answer: ProbeAnswer = { kind: KIND, ok: false, browser: null, targets: [] };
   if (!req.browser || !existsSync(req.browser)) { answer.error = `no browser at ${req.browser || "(none given)"}`; return answer; }
   const opts: Options = { theme: req.theme || "light", width: req.width || 1280, height: req.height || 900, timeoutMs: req.timeout_ms || 20000,
-    phone: !!req.phone_menu, settleMs: req.settle_ms ?? 600, hoverMs: req.hover_ms ?? 120, clickMs: req.click_ms ?? 600, perKind: req.per_kind || 2, budgetMs: req.page_budget_ms || 120000,
+    phone: !!req.phone_menu, phoneFaults: !!req.phone_faults, settleMs: req.settle_ms ?? 600, hoverMs: req.hover_ms ?? 120, clickMs: req.click_ms ?? 600, perKind: req.per_kind || 2, budgetMs: req.page_budget_ms || 120000,
     typing: req.typing || false, typingMs: req.typing_budget_ms || 30000, slowMs: req.slow_ms ?? 0, leaves: !!req.leaves, shots: null };
   if (req.shots && req.shots.dir) {
     const dir = resolve(req.shots.dir);

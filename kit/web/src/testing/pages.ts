@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findBrowser } from "./browser.ts";
-import { probe, seed, type Example, type PageRow, type PageSpec } from "./probe.ts";
+import { PHONE, probe, seed, type Example, type PageRow, type PageSpec } from "./probe.ts";
 
 export { findBrowser } from "./browser.ts";
 export type { Example, PageSpec, Step } from "./probe.ts";
@@ -59,6 +59,9 @@ export interface AppProbe extends AppStart {
   /** With slow: also the page closed as soon as its fields are filled. What it had still to send is lost, unless the app
    * keeps it on the device. */
   leaves?: boolean;
+  /** Each page is first loaded at a phone's width, and what makes it hard to use there is said (./phone.ts). true: as
+   * lines, so the test fails. By default: as a warning in the test's output. false: not read. */
+  phone?: boolean;
   /** How long the examples and the pages may take, once the app has started: 150 s by default. The test's own limit holds both. */
   totalMs?: number;
 }
@@ -320,12 +323,20 @@ export function linesOf(row: PageRow, clicks = false): string[] {
       const gone = l.shown ? "goes from the page" : "is not saved";
       return `${at}: on a slow server, what is typed in ${some(l.fields)}${when} ${gone}${l.once ? ", or so it seemed once: the same gestures could not be made again" : ""}`;
     }),
-    ...(slow && !slow.clicked && (slow.still || slow.untried?.length) ? [`${at}: nothing was tried on a slow server: once its fields are filled, ${slow.untried?.length ? `${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or ` : ""}the page goes elsewhere or never stops sending`] : []),
+    ...(slow && (slow.still || (!slow.clicked && slow.untried?.length)) ? [`${at}: ${slow.clicked ? "its fields alone could not be tried" : "nothing was tried"} on a slow server: once they are filled, ${!slow.clicked && slow.untried?.length ? `${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or ` : ""}the page goes elsewhere or never stops sending`] : []),
     ...(slow?.partial ? [`${at}: ${slow.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
     ...(clicks ? row.dead.map((k) => `${at}: a click on ${k.kind} does nothing (${k.path})`) : []),
     ...(clicks ? row.bare.map((k) => `${at}: ${k.kind} acts and is no link or button (${k.path})`) : []),
   ];
+}
+
+/** What makes the pages hard to use on a phone, as lines. It has a minute of its own, so that the clicks lose none of theirs. */
+async function phoneLines(browser: string, origin: string, pages: (string | PageSpec)[]): Promise<string[]> {
+  const answer = await probe({ browser, phone_faults: true, settle_ms: 200, total_ms: 60_000, targets: [{ name: "phone", origin, pages }] });
+  const at = (row: PageRow) => `${row.label}, at ${PHONE.width} px`;
+  const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => row.error ? [`${at(row)}: not read: ${row.error}`] : (row.phone ?? []).map((f) => `${at(row)}: ${f}`)));
+  return answer.ok ? lines : [...lines, `at ${PHONE.width} px: not finished: ${answer.error}`];
 }
 
 /** The app started, given its examples, its pages tried. The lines to read, none when all is well. Throws when the app or the browser did not start. */
@@ -340,9 +351,12 @@ export async function probeApp(app: AppProbe): Promise<string[]> {
     const wrote = strayed();
     if (wrote.length) throw new Error(`stopped before any click: ${wrote.slice(0, 3).join(", ")} was written by the app's examples, so a store of its owner is open`);
     const totalMs = Math.max(10_000, (app.totalMs ?? 150_000) - (Date.now() - t0));
+    // Before the clicks: what they write would change the pages. A slow pass is another test of the same pages: read there only when asked.
+    const phone = app.phone === false || (app.slow && !app.phone) ? [] : await phoneLines(browser, origin, app.pages ?? ["/"]);
+    if (phone.length && !app.phone) console.warn(`On a phone (a warning; phone: true in probeApp makes it a failure):\n${phone.map((l) => `  ${l}`).join("\n")}`);
     const answer = await probe({ browser, typing: app.clicks ? true : "only", settle_ms: 200, click_ms: 250, slow_ms: app.slow === true ? 500 : app.slow || 0, leaves: !!app.leaves, typing_budget_ms: totalMs, total_ms: totalMs,
       targets: [{ name: "app", origin, pages: app.pages ?? ["/"] }] }, { slow });
-    const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)));
+    const lines = [...(app.phone ? phone : []), ...answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)))];
     const after = strayed();
     if (after.length) lines.push(`a click wrote in the app's own data: ${after.slice(0, 3).join(", ")}`);
     return answer.ok ? lines : [...lines, `not finished: ${answer.error}`];
