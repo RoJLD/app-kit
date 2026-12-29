@@ -308,6 +308,12 @@ main.onclick = (e) => { if (e.target.closest("button")) { draw(); fetch("/plants
     const lines = await probeApp({ root: answering(page, 3600_000), env: ENV, totalMs: 20_000 });
     expect(lines[0]).toMatch(/^\/: a click on "BA" empties what was typed in #name, and the app had not answered/);
     expect(lines.at(-1)).toMatch(/ran out|cut short|not finished/);
+    // cut while the other clicks are tried, after the typing pass
+    const many = `const draw = () => { document.querySelector("main").innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); document.querySelector("main").onclick = draw;
+document.body.insertAdjacentHTML("beforeend", Array.from({ length: 60 }, (_, i) => '<a class="c' + i + '" href="#x' + i + '">Link</a> ').join(""));`;
+    const cut = await probeApp({ root: answering(many), env: ENV, clicks: true, totalMs: 12_000 });
+    expect(cut.filter((l) => l.includes('"Go" empties'))).toHaveLength(1);
+    expect(cut.at(-1)).toMatch(/^not finished/);
   }, 120_000);
 
   live("a page that saves, then loads again, costs no wait", async () => {

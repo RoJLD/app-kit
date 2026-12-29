@@ -573,7 +573,9 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
     try { await Promise.race([run(), deadline]); answer.ok = true; }
     catch (e) {
       answer.error = said(e);
-      const cut = current as PageRow | null;
+      // Copies: the page under way still runs until the browser is closed, and would write its own end over what is given.
+      answer.targets = structuredClone(answer.targets);
+      const cut = structuredClone(current as PageRow | null);
       if (cut?.typing) { cut.typing.partial ??= `cut short after ${cut.typing.clicked} click(s)`; answer.targets.at(-1)!.pages.push(cut); }
     }
     finally { await cdp.close(); }
