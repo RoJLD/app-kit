@@ -3,15 +3,17 @@
 //
 //   const typed = createTyped();                         as the page starts, one for the page: it listens to what is typed
 //   typed.redraw(el, () => { el.innerHTML = html; });    what is typed in el, and the focus, are found again after it
-//   typed.forget(form);                                  once saved (a form or one field), before or after the drawing;
-//                                                        it changes nothing on the screen but a copy drawn since
+//
+//   const saved = typed.saving(form);                    as a save starts (a form, or one field)
+//   await api.save(...);
+//   saved();                                             it is saved: what was sent is no longer kept, what was typed
+//   draw();                                              since is. A save that fails does not call it.
+//
 //   typed.clear();                                       another record, another screen: nothing goes from one to the other
 //
-// In two steps, when the drawing comes later or elsewhere: typed.keep(root), then typed.restore(root). A field not drawn
-// yet waits for the next restore, until clear().
-//
 // Kept: a field someone changed (its input or change event), unless they put back what it held. One that nobody touched
-// takes the page's new value, whether the page wrote it in its HTML or set it by script.
+// takes the page's new value, whether the page wrote it in its HTML or set it by script. A field that is not drawn for a
+// while finds its text again when it comes back, until clear().
 //
 // A field is found again by its id, its data-key, or its name with what is around it: a form, or a row with a data-key or
 // a data-id, or an element with an id inside what is drawn. A field that has none of these, and two that
@@ -66,35 +68,34 @@ function keyOf(el, root) {
 
 /** @param {{ document?: Document }} [options] */
 export function createTyped({ document: page = globalThis.document } = {}) {
-  /** What was typed, by its field's words, while its field is away. @type {Map<string, string | boolean>} */
+  /** @typedef {{ key: string, value: string | boolean, stamp: number }} Typed the stamp changes each time someone types */
+  /** What was typed, by its field's words, while its field is away. @type {Map<string, Typed>} */
   const held = new Map();
-  /** The fields someone changed since the last clear(), and the words each had then. @type {WeakMap<any, string>} */
+  /** The fields someone changed since the last clear(). @type {WeakMap<any, Typed>} */
   let touched = new WeakMap();
-  /** What a field showed before anyone changed it. @type {WeakMap<any, string | boolean>} */
+  /** What a field showed before anyone changed it; of a radio, the one chosen in its group. @type {WeakMap<any, any>} */
   const shown = new WeakMap();
-  /** What a form's fields held when it was sent: what is typed since is not saved. @type {WeakMap<any, string | boolean>} */
-  const sent = new WeakMap();
-  let drawing = 0;
+  let drawing = 0, stamps = 0;
 
   const isField = (/** @type {any} */ el) => !!el?.matches?.(FIELDS);
-  /** @type {[string, (e: any) => void][]} */
-  const heard = [
-    ["focusin", (e) => { if (isField(e.target) && !touched.has(e.target)) shown.set(e.target, now(e.target)); }],
-    ["submit", (e) => { for (const el of e.target.querySelectorAll(FIELDS)) sent.set(el, now(el)); }],
-    ...["input", "change"].map((type) => /** @type {[string, (e: any) => void]} */ ([type, (e) => {
-      const el = e.target;
-      if (!isField(el)) return;
-      if (!touched.has(el)) touched.set(el, keyOf(el));
-      const key = /** @type {string} */ (touched.get(el));
-      if (held.has(key)) held.set(key, now(el)); // typed between keep and restore
-    }])),
-  ];
-  for (const [type, hear] of heard) page.addEventListener(type, hear, true);
+  const group = (/** @type {any} */ el) => /** @type {any[]} */ (Array.from(page.querySelectorAll("input[type=radio]"))).filter((r) => r.name === el.name && r.form === el.form);
+  const showing = (/** @type {any} */ el) => (el.type === "radio" ? group(el).find((r) => r.checked) ?? null : now(el));
+  const onFocus = (/** @type {any} */ e) => { if (isField(e.target) && !touched.has(e.target)) shown.set(e.target, showing(e.target)); };
+  const onType = (/** @type {any} */ e) => {
+    const el = e.target;
+    if (!isField(el)) return;
+    const was = touched.get(el), value = now(el);
+    // « change » comes after « input »: said twice, typed once
+    if (e.type === "input" || was?.value !== value) touched.set(el, { key: was?.key ?? keyOf(el), value, stamp: ++stamps });
+  };
+  page.addEventListener("focusin", onFocus, true);
+  page.addEventListener("input", onType, true);
+  page.addEventListener("change", onType, true);
 
   /** The fields of a part of the page, each under its own words. @param {any} root @returns {Map<string, any>} */
   function fields(root) {
     const found = new Map(), twice = new Set();
-    for (const el of root ? root.querySelectorAll(FIELDS) : []) {
+    for (const el of root.querySelectorAll(FIELDS)) {
       if (LEFT_OUT.includes(el.type) || attr(el, "data-keep") === "off") continue;
       const key = keyOf(el, root);
       if (!key) continue;
@@ -108,29 +109,28 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   /** Before a drawing: remembers the fields someone changed. @param {any} root */
   function keep(root) {
     for (const [words, el] of fields(root)) {
-      if (!touched.has(el)) continue; // drawn meanwhile: what waits for it still waits
-      const key = touched.get(el) || words, value = now(el);
+      const mine = touched.get(el);
+      if (!mine) continue; // drawn meanwhile: what waits for it still waits
+      const key = mine.key || words;
       // of radios, only the chosen one says something
-      if (value === shown.get(el) || (el.type === "radio" && !value)) held.delete(key);
-      else held.set(key, value);
+      if (el.type === "radio" ? !el.checked || shown.get(el) === el : now(el) === shown.get(el)) held.delete(key);
+      else held.set(key, { ...mine, key, value: now(el) });
     }
   }
 
   /** After it: their values back, each in its field. @param {any} root */
   function restore(root) {
     for (const [key, el] of fields(root)) {
-      const value = held.get(key);
-      if (value === undefined) continue;
-      if (!touched.has(el)) shown.set(el, now(el));
-      if (put(el, value)) touched.set(el, key);
+      const mine = held.get(key);
+      if (!mine) continue;
+      if (!touched.has(el)) shown.set(el, showing(el));
+      if (put(el, mine.value)) touched.set(el, mine);
       // a drawing inside another one: the outer one may write these fields again
       if (drawing < 2) held.delete(key);
     }
   }
 
   return {
-    keep,
-    restore,
     /** Draws root again, at once: what is typed in it stays, and the focus with its cursor. @param {HTMLElement} root @param {() => void} draw */
     redraw(root, draw) {
       const was = /** @type {any} */ (page.activeElement);
@@ -144,7 +144,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       /** @type {any} */
       let answered;
       try { keep(root); answered = draw(); } finally { restore(root); drawing--; }
-      if (typeof answered?.then === "function") throw new TypeError("typed.redraw: draw at once, and wait for the data before it (or keep, then restore)");
+      if (typeof answered?.then === "function") throw new TypeError("typed.redraw: wait for the data first, then draw at once");
       if (!key || page.activeElement === was) return;
       if (page.activeElement && page.activeElement !== page.body && page.activeElement !== was) return; // the drawing chose another
       const again = root.contains(was) ? [was] : Array.from(root.querySelectorAll("input, select, textarea, button, a[href], summary")).filter((el) => keyOf(el, root) === key);
@@ -154,32 +154,31 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       try { if (typeof from === "number") el.setSelectionRange(from, to); } catch { /* not a field of text */ }
     },
     /**
-     * What was saved is no longer kept: at the next drawing its fields take the page's values. What someone typed since the
-     * form was sent stays. A form drawn again meanwhile is found by the words of its fields, and shows the page's values.
-     * @param {any} saved a form, a field, a part of the page
+     * As a save starts. Answers what to call once it is done: what these fields held is no longer kept, and what someone
+     * typed since still is. It changes nothing on the screen, but for a copy drawn during the save, which shows the page's
+     * values again.
+     * @param {any} part a form, a field, a part of the page @returns {() => void}
      */
-    forget(saved) {
-      /** @type {Map<string, any> | null} */
-      let live = null;
-      for (const el of !saved ? [] : isField(saved) ? [saved] : saved.querySelectorAll(FIELDS)) {
-        const value = sent.has(el) ? sent.get(el) : now(el);
-        sent.delete(el);
-        const key = touched.get(el);
-        if (key === undefined) continue;
-        if (held.get(key) === value) held.delete(key);
-        if (now(el) === value) { touched.delete(el); shown.delete(el); }
-        if (el.isConnected || !key) continue;
-        live ??= fields(page);
-        const again = live.get(key);
-        if (!again || !touched.has(again) || now(again) !== value) continue;
-        touched.delete(again);
-        if (again.type !== "radio") put(again, /** @type {any} */ (shown.get(again)));
-        else for (const r of /** @type {NodeListOf<HTMLInputElement>} */ (page.querySelectorAll("input[type=radio]"))) if (r.name === again.name && r.form === again.form) r.checked = r.defaultChecked;
-      }
+    saving(part) {
+      const sent = new Map();
+      for (const el of isField(part) ? [part] : part.querySelectorAll(FIELDS)) { const mine = touched.get(el); if (mine) sent.set(mine.stamp, el); }
+      return () => {
+        for (const [key, { stamp }] of [...held]) if (sent.has(stamp)) held.delete(key);
+        for (const el of [...sent.values(), ...page.querySelectorAll(FIELDS)]) {
+          const mine = touched.get(el);
+          if (!mine || !sent.has(mine.stamp)) continue;
+          touched.delete(el);
+          if (sent.get(mine.stamp) === el) continue;
+          const before = shown.get(el);
+          if (el.type !== "radio") put(el, before);
+          else if (before) before.checked = true;
+          else el.checked = false;
+        }
+      };
     },
     /** Everything given up: another record, another screen. What the screen still shows is no longer kept. */
     clear() { held.clear(); touched = new WeakMap(); },
     /** Listens no more. */
-    stop() { for (const [type, hear] of heard) page.removeEventListener(type, hear, true); },
+    stop() { page.removeEventListener("focusin", onFocus, true); page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); },
   };
 }

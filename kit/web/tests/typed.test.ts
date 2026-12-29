@@ -60,11 +60,9 @@ describe("what is typed, drawn again", () => {
     expect([at("#a").value, at("#b").checked, at("#c").value]).toEqual(["", false, "20"]);
   });
 
-  it("keeps what is typed between keep and restore, and in a field the drawing left there", () => {
+  it("keeps what is typed over what a script writes in a field the drawing left there", () => {
     draw('<input id="a">');
-    type(at("#a"), "Rin"); typed.keep(root); type(at("#a"), "Rinse");
-    draw('<input id="a">'); typed.restore(root);
-    expect(at("#a").value).toBe("Rinse");
+    type(at("#a"), "Rinse");
     typed.redraw(root, () => { at("#a").value = "Fern"; });
     expect(at("#a").value).toBe("Rinse");
   });
@@ -125,7 +123,7 @@ describe("what is typed, drawn again", () => {
     const page = () => typed.redraw(root, () => draw(`<input id="note"><input id="days" value="${days}">`));
     page();
     type(at("#note"), "spots");
-    at("#days").addEventListener("blur", (e) => { days = (e.target as HTMLInputElement).value; typed.forget(e.target); page(); });
+    at("#days").addEventListener("blur", (e) => { days = (e.target as HTMLInputElement).value; typed.saving(e.target)(); page(); });
     at("#days").focus(); type(at("#days"), "30");
     page();
     expect(values()).toEqual(["spots", "30"]);
@@ -140,8 +138,6 @@ describe("what is typed, drawn again", () => {
     expect(values()).toEqual(["1", "2"]);
     // a browser says « change » of the field in use as it is taken away: its handler draws, then the first drawing writes over
     typed.redraw(root, () => { typed.redraw(root, () => draw(html)); draw(html); });
-    expect(values()).toEqual(["1", "2"]);
-    typed.keep(root); draw(html); typed.keep(root); draw(html); typed.restore(root);
     expect(values()).toEqual(["1", "2"]);
   });
 
@@ -159,44 +155,58 @@ describe("what was saved or given up", () => {
 
   it("is not typed again: a form, a field", () => {
     fill();
-    typed.forget(at("#add")); typed.forget(at("#note"));
+    typed.saving(at("#add"))(); typed.saving(at("#note"))();
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["", "7", "Ivy", ""]);
   });
 
   it("is found again when the page was drawn during the save, but not what someone typed since", () => {
     fill();
-    const form = at("#add");
+    const saved = typed.saving(at("#add"));
     typed.redraw(root, () => draw(FORM));
     type(at("#days"), "31");
-    typed.forget(form);
+    saved();
     expect(values()).toEqual(["", "31", "Ivy", "spots"]);
     // the form gone meanwhile: nothing of it waits
-    const again = at("#add");
+    const again = typed.saving(at("#add"));
     typed.redraw(root, () => draw(""));
-    typed.forget(again);
+    again();
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["", "7", "Ivy", "spots"]);
   });
 
-  it("leaves the screen as it is, and keeps what was typed since the form was sent", () => {
+  it("changes nothing on the screen, whatever the page did there, and keeps what was typed during the save", () => {
     fill();
-    const form = at("#add");
-    told(form, "submit");
+    let saved = typed.saving(at("#add"));
+    told(at("#days"), "change"); // the field is left: nothing more was typed
+    at("[name=task]").value = "";  // the page empties its form
+    saved();
+    expect(values()).toEqual(["", "30", "Ivy", "spots"]);
+    type(at("#days"), "30"); type(at("[name=task]"), "Prune");
+    saved = typed.saving(at("#add"));
     type(at("#days"), "45");
-    typed.forget(form);
-    expect(values()).toEqual(["Rinse", "45", "Ivy", "spots"]);
+    saved();
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["", "45", "Ivy", "spots"]);
   });
 
+  it("is kept when the save failed, and let go by the one that did it", () => {
+    fill();
+    typed.saving(at("#add")); // it failed: never called
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["Rinse", "30", "Ivy", "spots"]);
+    const saved = typed.saving(at("#add"));
+    saved();
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["", "7", "Ivy", "spots"]);
+  });
+
   it("does not take the text of the record that came in the same fields meanwhile", () => {
     fill();
-    const form = at("#add");
-    told(form, "submit");
+    const saved = typed.saving(at("#add"));
     typed.clear();
     type(at("[name=task]"), "Prune");
-    typed.forget(form);
+    saved();
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["Prune", "7", "Fern", ""]);
   });
@@ -205,9 +215,16 @@ describe("what was saved or given up", () => {
     const html = '<form id="f"><input type="radio" name="size" value="s" checked><input type="radio" name="size" value="m"></form>';
     draw(html);
     type(at("[value=m]"), true);
-    const form = at("#f");
+    let saved = typed.saving(at("#f"));
     typed.redraw(root, () => draw(html));
-    typed.forget(form);
+    saved();
+    expect([at("[value=s]").checked, at("[value=m]").checked]).toEqual([true, false]);
+    // chosen by the page's script
+    const page = () => { draw(html.replace(" checked", "")); at("[value=s]").checked = true; };
+    page(); type(at("[value=m]"), true);
+    saved = typed.saving(at("#f"));
+    typed.redraw(root, page);
+    saved();
     expect([at("[value=s]").checked, at("[value=m]").checked]).toEqual([true, false]);
   });
 
