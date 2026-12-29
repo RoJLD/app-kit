@@ -37,6 +37,22 @@ const get = (headers: Record<string, string> = {}, host = HOST) => new Request(`
 const post = (body: unknown, headers: Record<string, string> = {}) =>
   new Request(`${ORIGIN}${KEEP_PATH}`, { method: "POST", headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
+describe("the hub's data in another folder (ADR-2026-12-28-hub-data-folder)", () => {
+  it("reads the machine file where data-dir.local says; a file that names nothing usable is not passed over", async () => {
+    const data = mkdtempSync(join(tmpdir(), "hub-data-"));
+    mkdirSync(join(data, "apps")); mkdirSync(join(data, "machines"));
+    writeFileSync(join(data, "machines", "PC.json"), JSON.stringify({ apps: { garden: { warm: true } } }));
+    const said = async () => (await app().request(get())).json();
+    expect(await said()).toEqual({ available: true, on: false });
+    writeFileSync(join(root, "data-dir.local"), `\uFEFF${data}\r\n`);
+    expect(await said()).toEqual({ available: true, on: true });
+    for (const bad of ["", "ailleurs", join(data, "absent"), `${data}\n${data}`]) {
+      writeFileSync(join(root, "data-dir.local"), bad);
+      expect(await said()).toMatchObject({ available: false });
+    }
+  });
+});
+
 describe("who may ask", () => {
   it("this PC's page; never a public host, another site or a proxy", () => {
     expect(hubRequestAllowed(get())).toBe(true);
