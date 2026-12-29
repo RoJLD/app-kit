@@ -663,7 +663,8 @@ run: dataFiles([{ setting: "GARDEN_DATA", file: "*/plan.json" }]), // [{ id, doc
 
 A setting is an environment variable that holds a folder's whole path. The first place whose setting is there is the only
 one read. A file missing from it is a failure the page says, and the next place is not tried: an old copy would pass for
-the real one. A link below the folder is refused, and no message names the folder.
+the real one. A link below the folder is refused, and no message names the folder. At the star, an id is made of small
+letters, digits and dashes: any other name, and a linked folder, is not taken as one of the documents.
 
 ## A hub's server and its demo (`@hub/web-kit/hub/serve`, `/hub/demo`, 0.59.0)
 
@@ -679,9 +680,11 @@ startHub(hub, reads(), { envVar: "GARDEN_PORT", fallback: 8990 });
 await startDemo(hub, reads(), INVENTED, { envVar: "GARDEN_DEMO_PORT", fallback: 8991 });
 ```
 
-- `routes` are the hub's own, taken before the common ones: its `/api/health` is there, else the kit's answers.
-- `waiting: () => 3` puts on its card the count of what waits for its owner. Leave it out while the hub does not know.
-- The demo runs no program and keeps nothing. Its documents go through the hub's real `shape`, and a read without an
+- `routes` are the hub's own, taken before the common ones: its `/api/health` is there, else the kit's answers. As a
+  function, `routes: (reads) => …`, they are given the hub's reads. One that gives private data asks
+  `hubRequestAllowed(request, write)` (`hub/node`) first, as the common ones do.
+- `waiting: (reads) => 3` puts on its card the count of what waits for its owner. Leave it out while the hub does not know.
+- The demo runs none of the reads' programs and keeps nothing; the hub's own routes answer as they do in the hub. Its documents go through the hub's real `shape`, and a read without an
   invented document stops it. With `HUB_DEMO_READY=1` it listens once its lists are full, for `tests/pages.test.ts`.
 
 ## The app's switch « Laisser allumée » (`@hub/web-kit/hub/node`, ADR-2026-12-16-keep-on-switch)

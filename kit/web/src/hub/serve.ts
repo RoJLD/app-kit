@@ -31,10 +31,10 @@ export interface HubAbout {
   root: string;
   /** Whether its page has a search: its card says so. */
   search?: boolean;
-  /** How many entries wait for its owner; left out while the hub does not know. Asked at each read of its card. */
-  waiting?: () => number | null;
-  /** Routes of its own, before the common ones. /api/health among them, or it says { ok: true, app: id }. */
-  routes?: Hono;
+  /** How many entries wait for its owner; left out while the hub does not know. Asked at each read of its card, with its reads to count in. */
+  waiting?: (reads: HubReads) => number | null;
+  /** Routes of its own, before the common ones. /api/health among them, or it says { ok: true, app: id }. A function is given the hub's reads. */
+  routes?: Hono | ((reads: HubReads) => Hono);
 }
 
 export interface HubServerOptions extends HubAbout {
@@ -49,7 +49,7 @@ export function hubServer(options: HubServerOptions): Hono {
   const { id, label, root, reads, port, env = process.env, search = false, waiting } = options;
   const own = (file: string): Record<string, unknown> => JSON.parse(readFileSync(join(root, file), "utf8")) as Record<string, unknown>;
   const routes = new Hono();
-  if (options.routes) routes.route("/", options.routes);
+  if (options.routes) routes.route("/", typeof options.routes === "function" ? options.routes(reads) : options.routes);
   routes.get("/api/health", (c) => c.json({ ok: true, app: id }));
   routes.route("/", hubReadRoutes(reads));
   routes.route("/", hubRoutes({ app: id, env }));
@@ -60,7 +60,7 @@ export function hubServer(options: HubServerOptions): Hono {
     version: String(own("package.json").version),
     kitVersion: String(own("kit.json").kit_version),
     search,
-    now: () => ({ state: reads.state(), ...(waiting ? { waiting: waiting() } : {}) }),
+    now: () => ({ state: reads.state(), ...(waiting ? { waiting: waiting(reads) } : {}) }),
   }));
   return buildServer({
     routes,

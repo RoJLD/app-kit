@@ -57,6 +57,9 @@ async function documentAt(folder: string, parts: readonly string[]): Promise<unk
   }
 }
 
+/** Whether nothing is there. What is there and cannot be read is not missing: reading it then says why. */
+const missing = (path: string): Promise<boolean> => lstat(path).then(() => false, (err: unknown) => (err as NodeJS.ErrnoException).code === "ENOENT");
+
 /** Reads one JSON document. */
 export function dataFile(places: readonly DataPlace[], options: DataOptions = {}): () => Promise<unknown> {
   checked(places, 0);
@@ -68,7 +71,8 @@ export function dataFile(places: readonly DataPlace[], options: DataOptions = {}
 
 /**
  * Reads every JSON document of a kind, in the order of their ids: a path with one star, `processes/*.json` or
- * `*\/process.json`. One that cannot be read fails them all, and so does finding none: a folder named wrong would
+ * `*\/process.json`. An id is made of small letters, digits and dashes: another name (notes, a draft) and a linked folder
+ * are not one of them. One that cannot be read fails them all, and so does finding none: a folder named wrong would
  * otherwise look like an empty one.
  */
 export function dataFiles(places: readonly DataPlace[], options: DataOptions = {}): () => Promise<DataDocument[]> {
@@ -92,7 +96,7 @@ export function dataFiles(places: readonly DataPlace[], options: DataOptions = {
       const id = name.slice(before.length, name.length - after.length);
       if (!name.startsWith(before) || !name.endsWith(after) || !ID.test(id)) continue;
       const path = parts.map((p, i) => (i === at ? name : p));
-      if (at < parts.length - 1 && !(await lstat(join(folder, ...path)).catch(() => null))) continue; // a folder without this kind
+      if (at < parts.length - 1 && (await missing(join(folder, ...path)))) continue; // a folder without this kind
       found.push({ id, doc: await documentAt(folder, path) });
     }
     if (!found.length) throw new ReadFailure("unreadable", null, `${file}: none there`);

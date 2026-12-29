@@ -76,6 +76,12 @@ describe("every document of a kind", () => {
     expect(await failed(dataFiles(KINDS, { env: { GARDEN_DATA: folder({ "a/steps.json": "1", "b/steps.json": "{" }) } })())).toEqual({ code: "unreadable", says: "b/steps.json: not JSON" });
   });
 
+  // (Windows says ENOENT here, as for a folder without one)
+  it.skipIf(process.platform === "win32")("fails when what is there cannot be reached, never one less in silence", async () => {
+    const data = folder({ "bread/now/steps.json": "1", "wine/now": "a file" });
+    expect(await failed(dataFiles([{ setting: "GARDEN_DATA", file: "*/now/steps.json" }], { env: { GARDEN_DATA: data } })())).toEqual({ code: "unreadable", says: "wine/now/steps.json: ENOTDIR" });
+  });
+
   it("passes over a folder that is a link", async () => {
     const other = folder({ "steps.json": "9" });
     const data = folder({ "bread/steps.json": "1" });
