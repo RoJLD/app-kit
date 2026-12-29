@@ -945,6 +945,7 @@ describe("access: who can reach the app, from this computer", () => {
       }
       ts.serve = { Foreground: { a1: { TCP: { 443: { TCPForward: `127.0.0.1:${doorPort(port)}` } }, ...other } } };
       await refused("whole internet, on port 443");
+      expect(says()).toContain("Close it first: stop the « tailscale funnel » a terminal still runs for port 443");
       ts.serve = { TCP: { [port]: { HTTP: true } }, Web: mine().Web };
       await refused("something else on port");
       ts.serve = { TCP: { [port]: { TCPForward: "127.0.0.1:22" } } };

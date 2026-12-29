@@ -110,11 +110,12 @@ export class Tailscale {
     const app = [this.#cfg.port, doorPort(this.#cfg.port)];
     const leads = (to: string | undefined) => app.includes(portOf(to) ?? -1);
     const funnels = new Map<string, string>();
-    for (const name of all.flatMap((s) => Object.entries(s.AllowFunnel ?? {}).flatMap(([n, yes]) => (yes ? [n] : [])))) {
+    for (const [name, front] of all.flatMap((s) => Object.entries(s.AllowFunnel ?? {}).flatMap(([n, yes]) => (yes ? [[n, s !== top] as const] : [])))) {
       const at = name.slice(name.lastIndexOf(":") + 1);
       const raw = all.flatMap((s) => s.TCP?.[at]?.TCPForward ?? []);
       if (at === port || raw.some(leads) || all.some((s) => Object.values(s.Web?.[name]?.Handlers ?? {}).some((h) => leads(h.Proxy)))) {
-        funnels.set(at, `tailscale funnel --${raw.length ? "tcp" : "https"}=${at} off`);
+        // One that a terminal still runs has no other way to close.
+        funnels.set(at, front ? `stop the « tailscale funnel » a terminal still runs for port ${at}` : `tailscale funnel --${raw.length ? "tcp" : "https"}=${at} off`);
       }
     }
     if (funnels.size) return { what: "internet", own, way, at: [...funnels.keys()], close: [...funnels.values()].join(", then ") };
