@@ -33,6 +33,7 @@
     "./ai/node": "./src/ai/node.ts",
     "./ingest": "./src/ingest/index.ts",
     "./feeds": "./src/feeds/index.ts",
+    "./feeds/vehicles": "./src/feeds/vehicles.ts",
     "./dev/node": "./src/dev/node.ts",
     "./hub/node": "./src/hub/node.ts",
     "./hub/card": "./src/hub/card.ts",
