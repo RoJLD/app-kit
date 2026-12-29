@@ -348,6 +348,25 @@ describe("the vault", () => {
     expect((await s.get("/records", again)).body).toMatchObject({ unreadable: 0, lists: { entries: [{ id: "e1" }] } });
   });
 
+  it("writes nothing when the vault closes while a record is merged: never with the blanked key", async () => {
+    const s = setup();
+    const { token } = (await s.post("/create", { phrase: PHRASE })).body;
+    await s.put(token, "entries", { id: "e", text: "old", mood: "ok" });
+    const real = s.db.prepare.bind(s.db);
+    let closed = false;
+    s.db.prepare = ((sql: string) => {
+      if (!closed && sql.startsWith("SELECT sealed FROM vault_records")) {
+        closed = true;
+        s.vault.close();
+      }
+      return real(sql);
+    }) as typeof s.db.prepare;
+    const res = await s.post("/records", { list: "entries", record: "e", doc: { id: "e", text: "new", mood: "ok" }, fields: ["text"] }, token);
+    s.db.prepare = real;
+    expect([closed, res.status]).toEqual([true, 423]);
+    expect(await rescue(s.db, age, { phrase: PHRASE })).toMatchObject({ unreadable: [], lists: { entries: [{ id: "e", text: "old", mood: "ok" }] } });
+  });
+
   it("refuses a foreign page, nobody, a bad record, and a vault of a later version", async () => {
     const { post, put, db } = setup({ check: (_l, _id, doc) => (doc?.bad ? "pas celui-ci" : null) });
     const { token } = (await post("/create", { phrase: PHRASE })).body;
@@ -432,6 +451,36 @@ describe("the page", () => {
     expect(seen).toEqual(expect.arrayContaining(["loading", "new", "open", "closed"]));
     [a, b].forEach((p) => p.vault.stop());
     [r, r2].forEach((x) => x.close());
+  });
+
+  it("keeps what two pages changed in one record, a field apart, still sealed and under the app's rule", async () => {
+    const server = setup({ check: (_l, _id, doc) => (doc && doc.mood === "bad" && doc.text === "x" ? "refusé" : null) });
+    const a = page(server);
+    await vi.waitFor(() => expect(a.vault.status().state).toBe("new"));
+    await a.vault.create(await a.vault.draw());
+    const open = (p: typeof a) => createRecords({ lists: ["entries"], places: [p.vault.place()] });
+    const one = open(a);
+    await one.ready;
+    await one.put("entries", { id: "e", text: "old", mood: "ok" }).saved;
+    const b = page(server, a.kept);
+    await vi.waitFor(() => expect(b.vault.status().state).toBe("open"));
+    const two = open(b);
+    await two.ready;
+    await one.put("entries", { id: "e", text: "new", mood: "ok" }).saved;
+    await two.put("entries", { ...two.get("entries", "e")!, mood: "calm" }).saved;
+    expect(two.get("entries", "e")).toEqual({ id: "e", text: "new", mood: "calm" });
+    expect((await server.get("/records", [...a.kept.values()][0])).body.lists.entries).toEqual([{ id: "e", text: "new", mood: "calm" }]);
+    expect(JSON.stringify(server.db.prepare("SELECT * FROM vault_records").all())).not.toMatch(/calm|new/);
+    // Each half is allowed, not the two together.
+    await one.put("entries", { id: "e", text: "x", mood: "ok" }).saved;
+    await expect(two.put("entries", { ...two.get("entries", "e")!, mood: "bad" }).saved).rejects.toThrow("refusé");
+    const token = [...a.kept.values()][0]!;
+    expect((await server.post("/records", { list: "entries", record: "e", doc: { id: "e" }, fields: "text" }, token)).status).toBe(400);
+    // One that does not open any more is replaced, as before.
+    server.db.exec("UPDATE vault_records SET sealed = 'broken'");
+    expect((await server.post("/records", { list: "entries", record: "e", doc: { id: "e", text: "again" }, fields: ["text"] }, token)).body).toEqual({ status: "applied" });
+    [a, b].forEach((p) => p.vault.stop());
+    [one, two].forEach((r) => r.close());
   });
 
   it("keeps nothing offline: a write fails, and says so", async () => {

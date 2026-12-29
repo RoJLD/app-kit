@@ -62,6 +62,7 @@ var HubRecords = (() => {
     const keys = Object.keys(a);
     return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
   }
+  var changedFields = (before, doc) => [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(doc)])].filter((k) => Object.hasOwn(before, k) !== Object.hasOwn(doc, k) || !same(before[k], doc[k]));
   function createRecords({ lists, places = [], newId = () => crypto.randomUUID(), now = () => /* @__PURE__ */ new Date(), nameOf }) {
     for (const name of lists) if (!isListName(name) || name === NOW) throw new TypeError(`a list's name is lowercase letters, digits, « _ - », not ${JSON.stringify(name)}`);
     const there = new Map(lists.map((name) => [name, /* @__PURE__ */ new Map()]));
@@ -170,7 +171,7 @@ var HubRecords = (() => {
       if (going >= (to.atOnce ?? Infinity)) await new Promise((go) => line.push(() => go(void 0)));
       going += 1;
       try {
-        await to.write(change);
+        return await to.write(change);
       } finally {
         going -= 1;
         line.shift()?.();
@@ -183,13 +184,14 @@ var HubRecords = (() => {
       w.error = null;
       tell();
       const { change } = w;
-      if (!w.sent.length) w.before = listOf(change.list).get(change.id) ?? null;
+      if (!w.sent.length) w.before = w.base = listOf(change.list).get(change.id) ?? null;
       w.sent.push(change.doc);
       const asked = w.waiting.splice(0);
       try {
-        await toPlace(change);
+        const stored = await toPlace(w.base && change.doc ? { ...change, fields: changedFields(w.base, change.doc) } : change) ?? change.doc;
+        w.base = change.doc;
         if (!place?.echoes) {
-          if (change.doc) listOf(change.list).set(change.id, change.doc);
+          if (stored) listOf(change.list).set(change.id, freeze(stored));
           else listOf(change.list).delete(change.id);
         }
         asked.forEach((a) => a.resolve());
@@ -214,7 +216,7 @@ var HubRecords = (() => {
     }
     function queue(change) {
       const key = `${change.list}/${change.id}`;
-      const w = waiting.get(key) ?? { change, running: false, taken: false, error: null, before: null, sent: [], waiting: [] };
+      const w = waiting.get(key) ?? { change, running: false, taken: false, error: null, before: null, base: null, sent: [], waiting: [] };
       w.change = change;
       w.taken = false;
       waiting.set(key, w);
