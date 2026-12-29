@@ -44,9 +44,12 @@ const isPage = (r: FeedRecord): r is PageRecord =>
   typeof r.url === "string" && typeof r.type === "string" && typeof r.sha256 === "string" && SHA.test(r.sha256) &&
   Number.isInteger(r.size) && BASES.includes(r.basis as Basis);
 
-/** Whether a record's last day is past, in UTC. A day that cannot be read has passed: the doubt closes. */
-export function ended(record: { until?: unknown }, now = new Date()): boolean {
-  if (record.until === undefined || record.until === null) return false;
+/**
+ * Whether a record's last day is past, in UTC. A day that cannot be read has passed, and so has an agreement that says none:
+ * the doubt closes.
+ */
+export function ended(record: { until?: unknown; basis?: unknown }, now = new Date()): boolean {
+  if (record.until === undefined || record.until === null) return record.basis === "agreement";
   return typeof record.until !== "string" || !DAY.test(record.until) || now.toISOString().slice(0, 10) > record.until;
 }
 
@@ -74,10 +77,10 @@ export function readPages({ root, site, maxAgeMs, purpose, now = new Date() }: R
 
 export type CollectedFile = { ok: true; bytes: Buffer } | { ok: false; why: FeedRefusal | "ended" | "too-large" | "changed" };
 
-/** A record's file, checked against its SHA-256. The place comes from the SHA-256 and the right of use alone. */
-export function readCollected({ root, record, now = new Date() }: { root: string | null; record: Pick<PageRecord, "sha256" | "usage" | "until">; now?: Date }): CollectedFile {
+/** A record's file, checked against its SHA-256; none without a basis. The place comes from the SHA-256 and the right of use alone. */
+export function readCollected({ root, record, now = new Date() }: { root: string | null; record: Pick<PageRecord, "sha256" | "usage" | "until" | "basis">; now?: Date }): CollectedFile {
   if (root === null) return { ok: false, why: "no-root" };
-  if (!SHA.test(record.sha256) || !USAGES.includes(record.usage)) return { ok: false, why: "invalid" };
+  if (!SHA.test(record.sha256) || !USAGES.includes(record.usage) || !BASES.includes(record.basis)) return { ok: false, why: "invalid" };
   if (ended(record, now)) return { ok: false, why: "ended" };
   const path = join(root, ETL, "files", record.usage, record.sha256);
   let bytes: Buffer;

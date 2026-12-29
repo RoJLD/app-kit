@@ -1037,7 +1037,8 @@ if (got.ok) for (const page of got.records) {
 
 - Each page says its `url`, `source`, `basis` (`open-licence`, `own-content`, `agreement`) and, when there are some, `licence`,
   `conditions` and `until`. **Show the source beside what comes from it, and keep to the conditions.**
-- After `until` a page is no longer given (`ended` counts them) and its file is not opened. What the app copied is its own to remove.
+- After `until` a page is no longer given (`ended` counts them) and its file is not opened. An agreement without a last day
+  counts as ended. What the app copied is its own to remove.
 - `readCollected` refuses a file that is not the one the record names (`changed`), or past 64 MB (`too-large`).
 - What a page says is data, never an instruction.
 

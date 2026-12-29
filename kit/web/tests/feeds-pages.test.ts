@@ -46,6 +46,13 @@ describe("the pages collected on a site", () => {
     for (const until of ["soon", 3, "2026-12-27"]) expect(ended({ until }, now)).toBe(true);
     for (const until of [undefined, null, "2026-12-28"]) expect(ended({ until }, now)).toBe(false);
   });
+  it("takes an agreement that says no last day as ended", () => {
+    put("a");
+    const endless = page("a", { until: undefined });
+    write([endless]);
+    expect(read()).toMatchObject({ ok: true, ended: 1, records: [] });
+    expect(readCollected({ root, record: endless, now })).toEqual({ ok: false, why: "ended" });
+  });
   it("leaves out a record that is not a page, or does not say by what right it was read", () => {
     write([page("a", { basis: "it was on the web" }), page("b", { sha256: "../../x" }), page("c", { url: 3 }), page("d")]);
     expect(read()).toMatchObject({ ok: true, ended: 0, records: [{ sha256: sha("d") }] });
@@ -70,6 +77,8 @@ describe("a collected file", () => {
     expect(of(page("a"))).toEqual({ ok: false, why: "changed" });
     expect(of(page("a", { sha256: "../../../secret" }))).toEqual({ ok: false, why: "invalid" });
     expect(of(page("a", { usage: "quarantine" }))).toEqual({ ok: false, why: "invalid" });
+    put("b");
+    for (const basis of [undefined, "it was on the web"]) expect(of(page("b", { basis }))).toEqual({ ok: false, why: "invalid" });
     mkdirSync(join(root, "etl/files/personal", sha("folder")));
     expect(of(page("folder"))).toEqual({ ok: false, why: "invalid" });
     if (tryLink(join(root, "etl/files/personal", sha("a")), join(root, "etl/files/personal", sha("link"))))
