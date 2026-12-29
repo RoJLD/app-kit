@@ -20,8 +20,8 @@
 
 /** What the page sent, and whether it was accepted. unread: it had a body that the browser does not give (a file). */
 export interface Sent { body: string; ok: boolean; unread?: boolean }
-/** A field filled: its name, what the page had drawn and what was typed. */
-export interface Filled { name: string; type: string; was: string | boolean; v: string | boolean }
+/** A field filled: its name (nth, among the fields of that name), what the page had drawn and what was typed. */
+export interface Filled { name: string; nth?: number; type: string; was: string | boolean; v: string | boolean }
 export interface Typing {
   fields: number;
   clicked: number;
@@ -64,6 +64,9 @@ const REACH = (scope?: string) => `
   const fields = () => reach('input,select,textarea').filter((e) => !e.readOnly && !${JSON.stringify(NOT_TYPED)}.includes(e.type));
   const nameOf = (e) => e.id ? '#' + CSS.escape(e.id) : e.name ? e.tagName.toLowerCase() + '[name=' + JSON.stringify(e.name) + ']' : path(e);
   const valueOf = (e) => e.type === 'checkbox' ? e.checked : e.value;
+  // rows may give their fields the same name: told apart by their order
+  const at = (t) => { try { return root.querySelectorAll(t.name)[t.nth || 0] || null; } catch { return null; } };
+  const whereIs = (e) => { const name = nameOf(e); try { return { name, nth: Math.max(0, [...root.querySelectorAll(name)].indexOf(e)) }; } catch { return { name, nth: 0 }; } };
   // One button of each action: the page's own word for it (data-a, data-action, data-act), else its id, name or text.
   const actionOf = (e) => { const d = e.dataset; const w = d.a || d.action || d.act || e.id || e.name || words(e).replace(/\\d+/g, '#'); return e.tagName.toLowerCase() + ' ' + w; };`;
 
@@ -87,10 +90,9 @@ export function fillAll(scope?: string): string {
   const set = (e, key, v) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), key).set.call(e, v);
   let n = 0;
   const typed = window.__hubTyped = [];
-  const at = (name) => { try { return root.querySelector(name); } catch { return null; } };
-  for (const [first, name] of fields().map((e) => [e, nameOf(e)])) {
+  for (const [first, place] of fields().map((e) => [e, whereIs(e)])) {
     // Filling the one before may have drawn this one again: what someone types goes into the field on the screen.
-    const e = first.isConnected ? first : at(name);
+    const e = first.isConnected ? first : at(place);
     if (!e || !shown(e)) continue;
     const was = valueOf(e);
     n++;
@@ -108,7 +110,7 @@ export function fillAll(scope?: string): string {
     }
     const v = valueOf(e);
     if (v === was || v === '') continue;
-    typed.push({ name, type: e.tagName === 'SELECT' ? 'select' : e.type, was, v });
+    typed.push({ ...place, type: e.tagName === 'SELECT' ? 'select' : e.type, was, v });
     for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true }));
     // No one changes two fields in the same instant: the page takes this one, up to its next frame, before the next.
     await new Promise((r) => { setTimeout(r, 50); requestAnimationFrame(() => setTimeout(r, 0)); });
@@ -120,10 +122,9 @@ export function fillAll(scope?: string): string {
 /** In the page: the fields the filling of another one emptied (filled again), those that hold it, and the button to click as unit 0. */
 export function aim(scope: string | undefined, action: string): string {
   return `(() => {${REACH(scope)}
-  const at = (name) => { try { return root.querySelector(name); } catch { return null; } };
-  const holds = (t) => { const e = at(t.name); return !!e && valueOf(e) === t.v; };
-  const emptied = window.__hubTyped.filter((t) => { const e = at(t.name); return e && shown(e) && !holds(t) && (valueOf(e) === t.was || valueOf(e) === ''); });
-  for (const t of emptied) { const e = at(t.name); if (t.type === 'checkbox') e.checked = t.v; else e.value = t.v; }
+  const holds = (t) => { const e = at(t); return !!e && valueOf(e) === t.v; };
+  const emptied = window.__hubTyped.filter((t) => { const e = at(t); return e && shown(e) && !holds(t) && (valueOf(e) === t.was || valueOf(e) === ''); });
+  for (const t of emptied) { const e = at(t); if (t.type === 'checkbox') e.checked = t.v; else e.value = t.v; }
   window.__hubTyped = window.__hubTyped.filter(holds);
   const e = reach(${JSON.stringify(BUTTONS)}).find((x) => actionOf(x) === ${JSON.stringify(action)});
   window.__hubClicks.units = [e];
@@ -134,9 +135,8 @@ export function aim(scope: string | undefined, action: string): string {
 /** In the page: the fields still shown that hold the page's value again, or nothing. typed: what was typed, given again to a new document. */
 export function readBack(scope?: string, typed?: readonly Filled[]): string {
   return `(() => { ${typed ? `window.__hubTyped = ${JSON.stringify(typed)};` : "if (!window.__hubTyped) return null;"} ${REACH(scope)}
-  const at = (name) => { try { return root.querySelector(name); } catch { return null; } };
   // bridged: what the page told a caller's stand-in for its server (./probe.ts, Hooks.install), which no network event shows
-  return { bridged: window.__hubClicks.bridged || [], emptied: window.__hubTyped.filter((t) => { const e = at(t.name); if (!e || !shown(e)) return false; const now = valueOf(e); return now !== t.v && (now === t.was || now === ''); }) };
+  return { bridged: window.__hubClicks.bridged || [], emptied: window.__hubTyped.filter((t) => { const e = at(t); if (!e || !shown(e)) return false; const now = valueOf(e); return now !== t.v && (now === t.was || now === ''); }) };
 })()`;
 }
 
@@ -181,7 +181,7 @@ export async function typingPass({ ev, load, rest, where, click, sent, scope, re
       if (now === "left" || now === "asked") continue;
       const back: { emptied: Filled[]; bridged: Sent[] } | null = await ev(readBack(scope, now === "again" ? at.typed : undefined));
       const lost = back ? lostOf(back.emptied, [...sent, ...back.bridged]) : [];
-      if (lost.length) out.lost.push({ button: b.text, path: b.path, fields: lost.map((t) => t.name) });
+      if (lost.length) out.lost.push({ button: b.text, path: b.path, fields: [...new Set(lost.map((t) => t.name))] });
     } catch (e) {
       out.partial = `the typing pass stopped at "${b.text}": ${e instanceof Error ? e.message : String(e)}`;
       break;
