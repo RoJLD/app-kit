@@ -347,7 +347,12 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
       }
     };
     // The answer to « go to about:blank » comes before the page has gone, one that asks first above all, and a navigation asked meanwhile is never answered.
-    const emptied = async () => { for (const t0 = Date.now(); Date.now() - t0 < 5000 && !(await ev("location.href === 'about:blank'").catch(() => false));) await sleep(20); };
+    const emptied = async () => {
+      for (const t0 = Date.now(); !(await ev("location.href === 'about:blank'").catch(() => false));) {
+        if (Date.now() - t0 > 15_000) throw new Error(`${row.label}: the page did not go when left`);
+        await sleep(20);
+      }
+    };
     const load = async (): Promise<Unit[]> => {
       await s("Page.navigate", { url: "about:blank" });
       await emptied();

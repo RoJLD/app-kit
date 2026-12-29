@@ -29,7 +29,7 @@ export interface Slow {
   lost: { button: string; order: Order; fields: string[]; shown?: true; once?: true }[];
   skipped: string[];
   untried?: string[];
-  /** Not even its fields alone could be tried. */
+  /** Not even its fields alone could be tried, or never calmly. */
   still?: true;
   partial?: string;
 }
@@ -151,7 +151,7 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
         // works once is how a form ends.
         const fields = [...new Set(doubt.filter(([key]) => alone?.get(key)?.stored).map(([, f]) => f.name))].filter((n) => !calm.length || found.stored.includes(n));
         if (fields.length) out.lost.push({ button: b?.text ?? "", order, fields, once: true });
-        return true;
+        return !!alone; // never played calmly, not even the fields alone (a page that loads again after each save): nothing was compared
       }
       (hurry ? hurried : calm).push(next);
       found = lostBetween(hurried, calm);

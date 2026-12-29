@@ -261,9 +261,12 @@ main.onchange = async (e) => { v = await post({ ...v, name: e.target.value }); d
     const list = `const draw = () => { main.innerHTML = '<input id="add" aria-label="add"><button id="water">Water</button><ul>' + v.list.map((x) => "<li>" + x + "</li>").join("") + "</ul>"; };
 main.onchange = async (e) => { v = await post({ add: e.target.value }); draw(); };
 main.onclick = async (e) => { if (e.target.id === "water") { v = await post(location.pathname === "/b" ? { ...v, watered: 1 } : { watered: 1 }); draw(); } };`;
-    const [both, gone] = await Promise.all([slowly(list, { pages: ["/", "/b"] }),
+    const again = (button: string) => slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><input id="pot" type="number" aria-label="pot" value="' + v.pot + '">${button}'; };
+main.onchange = async (e) => { await post({ ...v, [e.target.id]: e.target.value }); location.reload(); }; main.onclick = () => {};`);
+    const [reloads, clicked, both, gone] = await Promise.all([again(""), again('<button id="water">Water</button>'), slowly(list, { pages: ["/", "/b"] }),
       slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '">'; }; main.onchange = async (e) => { await post({ name: e.target.value }); };
 main.oninput = () => { location.href = "/elsewhere?" + Math.random(); };`)]);
+    expect([reloads, clicked]).toEqual([[expect.stringMatching(/^\/: nothing was tried on a slow server: .* the page goes elsewhere/)], [expect.stringMatching(/^\/: nothing was tried on a slow server: .*"Water" cannot be clicked/)]]);
     expect(both).toEqual(['/b: on a slow server, what is typed in #add just after a click on "Water" is not saved']);
     expect(gone).toEqual(["/: nothing was tried on a slow server: once its fields are filled, the page goes elsewhere or never stops sending"]);
   }, 300_000);
@@ -275,7 +278,7 @@ main.oninput = () => { location.href = "/elsewhere?" + Math.random(); };`)]);
     expect(await probeApp({ root, env: ENV, slow: true })).toEqual([expect.stringContaining("this app's server cannot be slowed")]);
   }, 300_000);
 
-  it("holds a loss for sure only when both hurried runs lose what both calm ones keep", () => {
+  it("holds a loss for sure only when every hurried run loses what every calm one keeps", () => {
     const run = (stored: boolean, shown = false) => new Map([["a", { name: "#a", stored, shown }]]);
     expect(lostBetween([run(false), run(false)], [run(true), run(true)])).toEqual({ stored: ["#a"], shown: [] });
     expect(lostBetween([run(false), run(false)], [run(false, true), run(false, true)])).toEqual({ stored: [], shown: ["#a"] });
