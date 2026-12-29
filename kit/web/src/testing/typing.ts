@@ -82,12 +82,16 @@ export function reachable(scope?: string, resets: readonly string[] = []): strin
 
 /** In the page: every field in reach filled as someone would (its input and change events sent). */
 export function fillAll(scope?: string): string {
-  return `(() => {${REACH(scope)}
+  return `(async () => {${REACH(scope)}
   const FIXED = { date: '2001-02-03', time: '03:07', month: '2001-02', week: '2001-W05', 'datetime-local': '2001-02-03T03:07', color: '#123457' };
   const set = (e, key, v) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), key).set.call(e, v);
   let n = 0;
   const typed = window.__hubTyped = [];
-  for (const e of fields()) {
+  const at = (name) => { try { return root.querySelector(name); } catch { return null; } };
+  for (const [first, name] of fields().map((e) => [e, nameOf(e)])) {
+    // Filling the one before may have drawn this one again: what someone types goes into the field on the screen.
+    const e = first.isConnected ? first : at(name);
+    if (!e || !shown(e)) continue;
     const was = valueOf(e);
     n++;
     if (e.type === 'checkbox') set(e, 'checked', !e.checked);
@@ -104,8 +108,10 @@ export function fillAll(scope?: string): string {
     }
     const v = valueOf(e);
     if (v === was || v === '') continue;
-    typed.push({ name: nameOf(e), type: e.tagName === 'SELECT' ? 'select' : e.type, was, v });
+    typed.push({ name, type: e.tagName === 'SELECT' ? 'select' : e.type, was, v });
     for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true }));
+    // No one changes two fields in the same instant: the page takes this one, up to its next frame, before the next.
+    await new Promise((r) => { setTimeout(r, 50); requestAnimationFrame(() => setTimeout(r, 0)); });
   }
   return typed.length;
 })()`;

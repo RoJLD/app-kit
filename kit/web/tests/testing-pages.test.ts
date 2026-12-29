@@ -210,6 +210,18 @@ describe("its pages tried", () => {
     expect(await page("window.onbeforeunload = (e) => { e.preventDefault(); return 'x'; }; b.onclick = () => { document.getElementById('name').value = ''; }")).toEqual(lost);
   }, 120_000);
 
+  live("types in the field on the screen, one at a time: what a page keeps while it draws again is not said lost", async () => {
+    // each change is taken a moment later, as a record's write is, and draws both fields again from what is kept
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let kept = { a: "", b: "" };
+const draw = () => { document.querySelector("main").innerHTML = ["a", "b"].map((k) => '<input id="' + k + '" aria-label="' + k + '" value="' + kept[k] + '">').join("") + "<button>Next</button>"; };
+document.addEventListener("input", (e) => { const next = { ...kept, [e.target.id]: e.target.value }; queueMicrotask(() => { kept = next; draw(); }); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual([]);
+  }, 120_000);
+
   live("never passes over a page it could not try", async () => {
     const lines = await probeApp({ root: garden(), env: ENV, pages: [{ url: "/", label: "card", steps: [{ click: ".none" }] }] });
     expect(lines).toEqual([expect.stringMatching(/^card: not tried: .*no element \.none/)]);
