@@ -45,6 +45,41 @@ describe("what is typed, drawn again", () => {
     expect(picked()).toEqual(["m"]);
     typed.redraw(root, () => draw(radios("s", "l")));
     expect(picked()).toEqual(["s"]);
+    draw(radios("m", "s", "l"));
+    for (const v of ["l", "m", "l"]) type(at(`[value=${v}]`), true);
+    typed.redraw(root, () => draw(radios("m", "s")));
+    expect(picked()).toEqual(["s"]);
+  });
+
+  it("keeps a field emptied by hand when a script had filled it, and lets go one put back as it was", () => {
+    const page = (v: string) => { draw('<input id="a"><input id="b" type="checkbox"><input id="c">'); at("#a").value = v; at("#b").checked = true; at("#c").value = v; };
+    page("15");
+    for (const id of ["#a", "#b", "#c"]) told(at(id), "focusin");
+    type(at("#a"), ""); type(at("#b"), false); type(at("#c"), "16"); type(at("#c"), "15");
+    typed.redraw(root, () => page("20"));
+    expect([at("#a").value, at("#b").checked, at("#c").value]).toEqual(["", false, "20"]);
+  });
+
+  it("keeps what is typed between keep and restore, and in a field the drawing left there", () => {
+    draw('<input id="a">');
+    type(at("#a"), "Rin"); typed.keep(root); type(at("#a"), "Rinse");
+    draw('<input id="a">'); typed.restore(root);
+    expect(at("#a").value).toBe("Rinse");
+    typed.redraw(root, () => { at("#a").value = "Fern"; });
+    expect(at("#a").value).toBe("Rinse");
+  });
+
+  it("keeps a row, or a part of a form, drawn alone, and a form a script marks as busy", () => {
+    const html = '<form data-dev="7"><div><input name="task"></div></form><p data-id="3"><input name="days"></p>';
+    draw(html);
+    type(at("[name=task]"), "Rinse"); type(at("[name=days]"), "30");
+    const row = at("[data-id]"), part = at("form div");
+    typed.redraw(row, () => { row.innerHTML = '<input name="days">'; });
+    typed.redraw(part, () => { part.innerHTML = '<input name="task">'; });
+    expect(values()).toEqual(["Rinse", "30"]);
+    at("form").dataset.busy = "1";
+    typed.redraw(root, () => draw(html));
+    expect(values()).toEqual(["Rinse", "30"]);
   });
 
   it("finds a field with no id by its name and what is around it, wherever its row went", () => {
@@ -142,6 +177,38 @@ describe("what was saved or given up", () => {
     typed.forget(again);
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["", "7", "Ivy", "spots"]);
+  });
+
+  it("leaves the screen as it is, and keeps what was typed since the form was sent", () => {
+    fill();
+    const form = at("#add");
+    told(form, "submit");
+    type(at("#days"), "45");
+    typed.forget(form);
+    expect(values()).toEqual(["Rinse", "45", "Ivy", "spots"]);
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["", "45", "Ivy", "spots"]);
+  });
+
+  it("does not take the text of the record that came in the same fields meanwhile", () => {
+    fill();
+    const form = at("#add");
+    told(form, "submit");
+    typed.clear();
+    type(at("[name=task]"), "Prune");
+    typed.forget(form);
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["Prune", "7", "Fern", ""]);
+  });
+
+  it("gives a radio group drawn again since its own choice back", () => {
+    const html = '<form id="f"><input type="radio" name="size" value="s" checked><input type="radio" name="size" value="m"></form>';
+    draw(html);
+    type(at("[value=m]"), true);
+    const form = at("#f");
+    typed.redraw(root, () => draw(html));
+    typed.forget(form);
+    expect([at("[value=s]").checked, at("[value=m]").checked]).toEqual([true, false]);
   });
 
   it("waits for a field drawn later, unless cleared meanwhile", () => {
