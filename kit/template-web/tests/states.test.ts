@@ -1,0 +1,13 @@
+// The kit's buttons and fields in this app's colours (web/look.css), by day and by night: at rest, under the pointer, reached
+// by the keyboard, held down and turned off (@hub/web-kit/testing/states). A line names the palette, the control, its state
+// and what is too pale. Skipped where there is no Chrome, Chromium or Edge.
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { findBrowser, statesFaults } from "@hub/web-kit/testing/states";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+it.skipIf(!findBrowser())("every button and field can be read in each of its states, in this app's colours", async () => {
+  expect(await statesFaults({ ui: join(root, "ui"), look: join(root, "web", "look.css") })).toEqual([]);
+}, 300_000);
