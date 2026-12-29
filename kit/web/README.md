@@ -76,6 +76,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/ai-choice` | the page's side of the choice of an AI (0.26.0), served under `/kit/ai-choice.js`: `mountAiChoice(el, { app, text, base, onChange })`, `AI_TEXT` |
 | `@hub/web-kit/ingest` | the ingest contract (0.7.0, ADR-046), Radar's made generic: `runIngest({ sink, check, failed, limit })`, `Sink` (`due`, `report`), `httpSink(apiBase, token, { fetch, prefix, timeoutMs })`, `ingestRoutes({ token, due, report, parse, prefix })` (`GET /ingest/due`, `POST /ingest/report`, a bearer token), `sameToken`, `bearerOf`, `dueLimit`. No Node import (Workers) |
 | `@hub/web-kit/feeds` | the app's own collection or Aqueduc's (the Grand ETL), as its setting says (0.36.0, ADR-2026-12-26-kit-feeds, below): `collectMode(raw)`, `collect({ mode, keys, read, keyOf, valueOf, own })`, `readFeed({ root, topic, maxAgeMs, purpose })`, `writeFeed`, `writeWants`, `dataRoot(env)`. Node only (it reads files) |
+| `@hub/web-kit/prospects` | companies to offer something to (0.56.0, below), plain JavaScript with no import: `findCompanies({ areas, profiles, max }, { refused, directory, rank })` over France's public company directory, `createDirectory({ pauseMs, tries })` (`page`, `all`: any question, no faster than the directory allows), `rankCompany`, `objects(record)`, `distanceKm`, `SIZES`, `DirectoryError`. It contacts nobody |
 | `@hub/web-kit/client/fixture` | the artifact face's fixture (0.8.0, ADR-059), plain JavaScript with no import, in Node and in the page (served under `/kit/fixture.js`): `recordFixture({ fetch, base, paths, scopes, source })` (each read, `{ each, key, path, limit }` one per item; `hubkit.fixture/v1`, a failed read kept with its status, one the network refused in `missed`), `fixtureFetch(fixture, { fallback, origin })` (a recorded read as it was, an unrecorded one 404, a write 403 `{ readOnly: true }`, outside the scopes the fallback), `installFixture(fixture, { win, badge })` (the page's `fetch`, no service worker, `HUB_FACE`, a badge; `uninstall()`), `isFixture`, `FIXTURE_FORMAT`, `FIXTURE_SCOPES` |
 | `@hub/web-kit/face` | the artifact faces' masking and leak check (0.8.0, ADR-053 and ADR-059), plain JavaScript: `faceMasks({ roots, home, localAppData, user, machines })`, `maskData(json, masks)` (`{ text, counts }`: the paths as written, escaped once or twice and with forward slashes, other drives, the user's and machine's names, local ports, secrets by key and by shape, e-mail addresses; a name or a drive right after a JSON escape such as Windows PowerShell's `\u0027` too, since 0.13.0), `maskPage(html, masks)`, `findLeaks(html, data, masks)`, `externalLoads(html)`, `ALLOWED_HOSTS`, `TOKEN`, `SECRET_KEY`, `EMAIL`, `LOCAL_PORT` |
 | `@hub/web-kit/alone` | an app without the hub, and linked to it (0.16.0, below): `runAlone(root, argv, options)`, the commands of the app's `tools/app.mjs`; since 0.22.1 an app that does not commit its kit too. Node only, no dependency |
@@ -1006,6 +1007,35 @@ got.fallback;   // null, or { why, detail, keys }: show it, or a silent ETL goes
 - **What the app wants**: `writeWants(root, "garden", "marche/cours", ["EUR/USD"])` says it to the ETL in the app's own folder.
   Public references alone: never a quantity, an amount or a note.
 - The ETL's side is `writeFeed({ root, topic, records })`, for a writer in TypeScript.
+
+## Companies to offer something to (`@hub/web-kit/prospects`)
+
+An app that looks for customers among companies says where and whom; the module asks France's public company directory
+(`recherche-entreprises.api.gouv.fr`, no key), leaves out who must be, and sorts the rest with the reasons to show.
+
+```js
+import { findCompanies } from "@hub/web-kit/prospects";
+
+const got = await findCompanies({
+  areas: [{ name: "Lyon", departments: ["69"], lat: 45.758, lon: 4.835, radiusKm: 15 }],   // without a circle: whole departments
+  profiles: [{ id: "repair", naf: ["33.12Z"], sizes: ["01", "02", "03", "11"], points: 50, reason: "elle répare des machines",
+    hint: { words: "mecani", reason: "son nom parle de mécanique" }, not: "couture" }],
+  max: 25,                                                     // by area and profile
+}, { refused: ["000000001"] });                                // the SIRENs that said no to the app
+got.companies;   // { siren, name, city, distanceKm, size, category, consent, points, reasons, drawbacks, ... }, the best first
+got.left;        // { objecting: [SIREN], soleTraders, offTopic }
+got.cut;         // areas and profiles with more than the directory's 10,000 answers: ask them by smaller areas
+```
+
+- **Left out**: a company that objects to canvassing in the register (`objects`), a sole trader (a person), a closed company
+  or workplace, another trade, what is outside the circle, and `refused`. Keeping its refusals is the app's work.
+- **`consent: null`**: the register does not say (an association, a public body). Show it: the app must not say « checked ».
+- **No person**: a director's name is read by nobody and kept nowhere. `ledByCompany` only says that another company directs it.
+- **The ranking** is the app's when it gives `rank(company, profile, area)`; `rankCompany` otherwise, its reasons in French.
+- **The app's own questions** go through `createDirectory().all({ activite_principale, departement })`: every page, five
+  requests a second, tried again after a refusal for speed or a cut.
+- The list is the app's private data: never in its repository. What the law asks before writing to a company stays with its user.
+- An app in plain JavaScript may copy `src/prospects/index.js` alone.
 
 ## An app without the hub (`@hub/web-kit/alone`, ADR-2026-12-25-kit-alone)
 
