@@ -436,6 +436,27 @@ describe("the files beside the records", () => {
     expect(await createFiles({ places: [away], records: { ...records, ready: Promise.reject(new Error("no")) } }).ready).toBe(false);
   });
 
+  it("draws the page again once the files have an address, the page doing nothing for it", async () => {
+    const slow = () => { let open: (v: boolean) => void; const place = { ...away, open: () => new Promise<boolean>((r) => { open = r; }) }; return { place, open: (v: boolean) => open(v) }; };
+    for (const how of ["given", "followed", "both"]) {
+      const records = createRecords({ lists: ["t"], places: [memoryPlace({ t: [{ id: "a" }] })] });
+      const { place, open } = slow();
+      const files = createFiles({ places: how === "followed" ? [place] : [{ ...place, name: "memory" }], ...(how === "followed" ? {} : { records }) });
+      if (how !== "given") files.follow(records);
+      const seen: string[] = [];
+      records.subscribe(() => seen.push(files.url({ id: "x" })));
+      await records.ready;
+      await new Promise((r) => setTimeout(r, 5));
+      expect(new Set(seen)).toEqual(new Set([""]));
+      const before = seen.length;
+      open(true);
+      await new Promise((r) => setTimeout(r, 5));
+      expect(seen.slice(before)).toEqual([files.url({ id: "x" })]);
+      expect(seen.at(-1)).not.toBe("");
+      records.close();
+    }
+  });
+
   it("reads a kept file by its address, and says when it is gone", async () => {
     const fetch = vi.fn(async (at: any) => (at === "/_blob/kept" ? new Response("x") : new Response("", { status: 404 })));
     const files = createFiles({ places: [away], fetch: fetch as any });

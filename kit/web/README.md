@@ -296,6 +296,8 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   chip (`hubui.status.mount({ outbox: server.outbox })`), which says how many wait and whether one was refused.
 - **Records are frozen**: write a copy. 256 KiB each, ids of letters, digits and `_ . ~ -`: the artifact database's limits,
   held everywhere so that a page never finds them out by moving.
+- **What the server took is on the device at once** (0.55.0): each write goes in the kept copy too (`reads.change`), so a server
+  that stops before the next read does not bring the record of before back on the screen, nor over the new one.
 - **The last write that arrives wins, whole record.** Two people who change the same one at once: one is lost, and a write
   made offline can cover a newer one. Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
@@ -341,6 +343,8 @@ routes.route("/", filesRoutes({ db,
   records.
 - `files.blob(scan)` reads it, to export or retouch it. `files.follow(records, { also: (lists) => [{ id }] })` follows the files
   the records name in another way (a bare id, from before the kit).
+- **A page drawn before the files have an address** (`files.url` gives "" until `ready`) is drawn again by itself (0.55.0), when
+  `createFiles` is given the `records` or `files.follow` is called: their listeners are told once more (`records.redraw()`).
 - 32 MiB a file, sent whole, and online only: the outbox does not hold files. `add` throws a `FilesError` whose message is
   for the person. A place that is away refuses the file, never puts it elsewhere.
 - Only images, sounds, videos, PDF and plain text are shown; anything else is a download, so that no file acts as the app.
