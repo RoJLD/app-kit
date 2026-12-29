@@ -268,6 +268,18 @@ export function hubCommand(args: readonly string[], options: HubCommandOptions =
   };
 }
 
+export interface BrainCommandOptions extends CommandOptions {
+  /** The app's id: its variable `<ID>_BRAIN_CMD` names another command than `brain`. */
+  app: string;
+  env?: Record<string, string | undefined>;
+}
+
+/** The same, of the brain: `brain <args>`, whose arguments ask for JSON themselves (`["projects", "--json"]`). */
+export function brainCommand(args: readonly string[], options: BrainCommandOptions): () => Promise<unknown> {
+  const { app, env = process.env, ...rest } = options;
+  return jsonCommand(env[`${app.toUpperCase().replaceAll("-", "_")}_BRAIN_CMD`]?.trim() || "brain", args, rest);
+}
+
 // Reading a document without trusting it: a value of another type is absent, never an error.
 export type Row = Record<string, unknown>;
 export const isRow = (v: unknown): v is Row => typeof v === "object" && v !== null && !Array.isArray(v);

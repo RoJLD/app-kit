@@ -41,6 +41,9 @@ and the page's modules in plain JavaScript (`src/client`).
 - **From before 0.62.0, for an app with a `tests/pages.test.ts`: `phone: true` in its `probeApp`**, as in the template, once
   its pages fit a phone. Until then the test passes and its output says, page by page, what does not: a text squeezed, a
   block past the edge, a control too small for a finger.
+- **From before 0.67.0, for a hub, if you want it: its own copy of the server goes.** Take `src/app.ts`,
+  `src/node/server.ts`, `tools/demo.ts`, `tests/app.test.ts`, `tests/hub.test.ts` and `tests/pages.test.ts` as in
+  `kit/template-hub`, put back `search: true` and your own routes, and remove `src/node/serve.ts`. Nothing changes for one that keeps it.
 
 ## What it holds
 
@@ -50,7 +53,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/store/sqlite` | `openSqlite(path)` (foreign keys, WAL), `migrate(db, dir)` (the app's `migrations/*.sql` in name order, each in a transaction, recorded in `_migrations`; since 0.36.2 a store a newer version of the app has migrated is refused, `NewerStoreError`, no data changed; the same files as `wrangler d1 migrations apply`), `sqliteDb(db)` |
 | `@hub/web-kit/server` | the page's guards on any host: `DEFAULT_CSP`, `cspWith({ "img-src": ["blob:"] })`, `setSecurityHeaders`, `setHsts` (0.25.0), `API_PREFIXES`, `originFrom(raw, name)` (an origin, nothing after it), `hostOf(origin)` |
 | `@hub/web-kit/server/node` | `buildServer({ routes, port, webRoot, mounts, allowedHosts, admit, csp, apiPrefixes, spaFallback, authLimit, bodyMax })` (since 0.6.0 `/auth/*` rate limited by default; since 0.24.0 `admit(request)` decides the hosts, for an app opened while it runs), `startServer({ fetch, port })` (127.0.0.1 only; since 0.57.0 with an https door beside it when the computer holds a certificate for its private network), `portFrom(argv, env, { envVar, fallback, name })`, `hostAllowed` |
-| `@hub/web-kit/server/limit` | the rate limit (0.6.0, ADR-043): `rateLimit({ windowMs, max, methods, key, maxKeys, now })`, `clientAddress(c)` (loopback-aware), `isLoopback`, `peerAddress`; also exported by `./server/node`. No Node import (Workers) |
+| `@hub/web-kit/server/limit` | the rate limit (0.6.0, ADR-043): `rateLimit({ windowMs, max, methods, key, maxKeys, now })`, `clientAddress(c)` (loopback-aware), `clientBlock(address)` (since 0.66.0, an IPv6 address's /64), `isLoopback`, `peerAddress`; also exported by `./server/node`. No Node import (Workers) |
 | `@hub/web-kit/server/writes` | a write comes from the app's own page (0.20.0, ADR-2026-12-25-kit-writes-same-site): `writeAllowed(request)`, `FOREIGN_WRITE`; `buildServer` and `workerEntry` ask it before every route, nothing to turn on; also exported by `./server/node`. No Node import (Workers) |
 | `@hub/web-kit/server/body` | the largest body of a request (0.25.0, ADR-2026-12-25-kit-small-guards): `BODY_MAX` (32 MiB), `TOO_LARGE`, `withinBody(request, max)`; `buildServer` and `workerEntry` ask it before every route and answer 413 past it, `bodyMax` changes it. No Node import (Workers) |
 | `@hub/web-kit/server/worker` | `workerEntry({ originVar, binding, create, scheduled })`: the Cloudflare Workers module over D1 |
@@ -69,7 +72,10 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/hub/node` | the app's switch « Laisser allumée » (0.10.0, ADR-2026-12-16-keep-on-switch): `hubRoutes({ app, env, timeoutMs })` answers `GET` and `POST /api/hub/keep`; `hubRequestAllowed(request, write)`, `KEEP_PATH`. Node only (it runs `hub.ps1 keep`) |
 | `@hub/web-kit/hub/switch` | the switch between hubs (0.11.0, ADR-2026-12-20-hubs-way-back): `switchRoutes({ env, timeoutMs, probeMs })` answers `GET /api/hub/hubs` (and `?state=1`) and `POST /api/hub/open`; `HUB_PLACE`, `HUBS_PATH`, `OPEN_PATH`. Node only (it runs `hub.ps1 hubs` and `open`) |
 | `@hub/web-kit/hub/card` | a hub's card (0.43.1, ADR-2026-12-26-hub-card): `cardRoutes({ id, label, module, version, kitVersion, search, now })` answers `GET /api/hub/card`, the document hub-card-1; `cardWords(doc)`, what a menu says of it |
-| `@hub/web-kit/hub/reads` | what a hub shows of other programs (0.43.1, ADR-2026-12-26-hub-reads): `createHubReads({ reads, dir, now, log })`, `hubReadRoutes(reads)` answers `GET /api/reads/<name>` and `POST /api/reads/<name>/again`; `jsonCommand(command, args)`, `hubCommand(args)`, `ReadFailure`; `isRow`, `textOf`, `numberOf`, `listOf`, `rowsOf` to cut an answer down. Node only |
+| `@hub/web-kit/hub/reads` | what a hub shows of other programs (0.43.1, ADR-2026-12-26-hub-reads): `createHubReads({ reads, dir, now, log })`, `hubReadRoutes(reads)` answers `GET /api/reads/<name>` and `POST /api/reads/<name>/again`; `jsonCommand(command, args)`, `hubCommand(args)`, `brainCommand(args, { app })` (0.67.0), `ReadFailure`; `isRow`, `textOf`, `numberOf`, `listOf`, `rowsOf` to cut an answer down. Node only |
+| `@hub/web-kit/hub/serve` | a hub's own server (0.67.0, below): `startHub(about, reads, { envVar, fallback })`, `hubServer(options)`, `appRoot(import.meta.url)`. Node only |
+| `@hub/web-kit/hub/demo` | the same hub on invented data (0.67.0, below): `startDemo(about, reads, invented, { envVar, fallback })`, `inventedReads(reads, invented)`, `DEMO_READY`. Node only |
+| `@hub/web-kit/hub/files` | a hub's reads of JSON files in a folder of this machine (0.67.0, below): `dataFile(places)`, `dataFiles(places)`. Node only |
 | `@hub/web-kit/client/hub-page` | the page of a hub (0.43.1, the same ADR), served under `/kit/hub-page.js` with `/kit/hub-page.css`: `mountPanels({ hub, draw })`, `createList(options)`, `figures`, `facts`, `link`, `el`, `day`, `count`, `stateOf` |
 | `@hub/web-kit/client/hubs` | the page's way back (0.11.0), served under `/kit/hubs.js`: `openHub(place)` answers `""`, or why Hub d'apps did not open; `hubMenu(button, { current })` (0.43.1, ADR-2026-12-26-hub-template): the hub's name in its bar opens the menu of hubs, loaded at the first click |
 | `@hub/web-kit/push` | Web Push's server side (0.5.0, ADR-038): `createPush({ db, publicKey, send, offReason, userOf, accept, testMessage })` (`routes`: `GET /api/push`, `POST /api/push/subscribe`, `/unsubscribe`, `/test`; `notify(user, message)`; `store`), `PUSH_MIGRATION`, `pushStore(db)`, `isPushEndpoint`, `validKeys`, `targetOf`, `pushWriteAllowed`, `PUSH_DOMAINS`, `MAX_DEVICES`. No Node import (Workers) |
@@ -92,9 +98,9 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/alone/private` | the app's data for its owner alone (0.29.0): `privateData(root)`, called by the app's server before it opens its store, makes `data/` and closes it to the machine's other users (0700), with the folder `kit.json` `alone.folder` names; each `tools/app.mjs` command does it too. The hub and the backups run as the owner and still read it. A folder that is not the app's own (the home, `/tmp`) is left as it is, and said. Under Windows, nothing: the folder has the rights of the one it is in |
 | `@hub/web-kit/update/node` | an app's own updates (0.41.0, ADR-2026-12-26-kit-update-notice, below): `createUpdate({ root, port })` gives `routes` (`GET` and `POST /api/app/update`), `look()` and `start()` (a look at the start, then once a day; answers what stops it). Node only (it runs `git` and `tools/app.mjs`) |
 | `@hub/web-kit/client/update` | its page's side (0.41.0), served under `/kit/update.js`: `mountUpdate({ app, text, into })` (the band, the wait, how it went; answers `{ look, stop }`), `UPDATE_TEXT` |
-| `@hub/web-kit/testing` | `memoryDb(migrationsDir)`, `fakeD1(db)` (D1 played by node:sqlite) for the app's tests; since 0.28.0 `watchWrites(db)`, `readsThatWrite(app, watch, ask)`; since 0.46.2 what differs between Windows and Linux, named once: `PYTHON` (`python` on Windows, `python3` elsewhere), `HAS_FILE_MODES` (for `it.skipIf(!HAS_FILE_MODES)`), `filesUnder(dir)` (a folder's files with `/` on every system, a link by its own name and never followed), `tryLink(target, path, type?)` (false where Windows answers EPERM, which is its answer to an account without the privilege to make links, and to a folder one may not write; `"junction"` needs no privilege) and `unportable(sources)`, the lines of test sources that hold on one system only: `python3` in a string, a link that is no junction, a file's mode in a test nothing guards, a recursive listing of names whose statement does not turn `\` into `/`. It reads lines, not the program |
+| `@hub/web-kit/testing` | `memoryDb(migrationsDir)`, `fakeD1(db)` (D1 played by node:sqlite) for the app's tests; since 0.28.0 `watchWrites(db)`, `readsThatWrite(app, watch, ask)`; since 0.66.0 `reachGaps(app, people, expected, ask, hidden?)`, every route asked by every person (below); since 0.46.2 what differs between Windows and Linux, named once: `PYTHON` (`python` on Windows, `python3` elsewhere), `HAS_FILE_MODES` (for `it.skipIf(!HAS_FILE_MODES)`), `filesUnder(dir)` (a folder's files with `/` on every system, a link by its own name and never followed), `tryLink(target, path, type?)` (false where Windows answers EPERM, which is its answer to an account without the privilege to make links, and to a folder one may not write; `"junction"` needs no privilege) and `unportable(sources)`, the lines of test sources that hold on one system only: `python3` in a string, a link that is no junction, a file's mode in a test nothing guards, a recursive listing of names whose statement does not turn `\` into `/`. It reads lines, not the program |
 | `@hub/web-kit/testing/pages` | since 0.53.0 (ADR-2026-12-28-probe-in-kit), an app's pages tried in a browser by its own tests, without the hub: `probeApp({ root, env, examples, pages, clicks? })` starts the app's server on a free port with a throwaway store, sends it its examples, fills every field, clicks each distinct button and gives back one line per button that empties what was typed (`[]` when all is well); `clicks: true` also names the controls that do nothing. Since 0.62.0 each page is first loaded 390 px wide, with a finger for a pointer, and read there: the page or a block that goes past the edge, a sentence squeezed into a third of the screen, a menu that hides entries, a control under 24 px one way or under 44 px both ways. `phone: true` makes that a failure (the template's), nothing given a warning in the test's output, `false` skips it; it has a minute of its own. The app has `startMs` to answer (120 s, since 0.56.1), then the pages `totalMs` (150 s): the test's own limit holds both. `env` says where the store goes, with `{tmp}` for the run's own folder; without `env` and `examples`, `kit.json`'s `artifact.record` gives them. **The app is kept off its owner's data**: not started without a `{tmp}` or when the sources leave one of those names unread; stopped before its examples when it started without reading each of them in `process.env` itself (a copy of the environment, or a read in a worker or a forked process alone, does not count), and before the first click when nothing was written there or when its start or its examples wrote in its own `data/`; it gets the system's variables and those of `env`, none of the owner's others, and a home folder of its own. A start is not undone: an app whose sources only write the name in a text may have opened its owner's store as it started. A store with no variable is not covered, so give each one a name: what a click writes in `data/` is reported once done, and a store elsewhere is not seen at all. One written place is enough for several names. A save the probe cannot recognise (a price sent in cents) reads as a loss: name its button in the page's `resets`. A field emptied while the app has not answered yet is read again, within 40 s for a page (since 0.56.3), so a slow server is no loss. A page where no button could be clicked once its fields were filled (a search that empties its list) is a line too: it tested nothing. A step clicks the first element shown that its selector names, and waits 5 s for it. Give two examples at least of each thing a list shows. `findBrowser()`: this machine's Chrome, Chromium or Edge, or the one `HUB_A11Y_BROWSER` names; nothing is downloaded |
-| `@hub/web-kit/testing/states` | since 0.66.0, the kit's buttons and fields read in each of their states, in the app's colours: `statesFaults({ ui, look? })` lays them in this machine's own browser, in each palette of `web/look.css`, by day and by night, at rest, under the pointer, reached by the keyboard, held down and turned off (the rules of `ui/base.css` for these states, played on an attribute), and gives back one line per fault, `[]` when there is none: a text or a field's example words under 4.5 to 1, a field's edge or the keyboard's frame under 3 to 1, no frame, a control that looks the same held down or turned off. The kit's own colours are read with them. The template's `tests/states.test.ts` runs it; an app made before copies that file. It does not see the app's own controls. `findBrowser` skips it where there is no browser |
+| `@hub/web-kit/testing/states` | since 0.68.0, the kit's buttons and fields read in each of their states, in the app's colours: `statesFaults({ ui, look? })` lays them in this machine's own browser, in each palette of `web/look.css`, by day and by night, at rest, under the pointer, reached by the keyboard, held down and turned off (the rules of `ui/base.css` for these states, played on an attribute), and gives back one line per fault, `[]` when there is none: a text or a field's example words under 4.5 to 1, a field's edge or the keyboard's frame under 3 to 1, no frame, a control that looks the same held down or turned off. The kit's own colours are read with them. The template's `tests/states.test.ts` runs it; an app made before copies that file. It does not see the app's own controls. `findBrowser` skips it where there is no browser |
 | `@hub/web-kit/testing/personal` | since 0.46.2: `trackedText(repo)`, the files git tracks, as text (not `vendor/`, a lock file nor a submodule; UTF-8 or UTF-16; a picture, an archive, a database and a link keep their name alone). It answers `null` where `repo` is in no git repository, is not there, or git is not installed, and throws on any other failure of git; a text file over 20 MB, not text inside or not readable is given as `UNREAD`. `personal(sources, { allow })` gives the lines that hold the shape of a key or a token (API, GitHub, npm, AWS, Slack keys, a private key however written), a personal mail address at a consumer provider or the path of a person's home folder (Windows with either slash, Git Bash, WSL, `/home/…`, `/Users/…`; not a placeholder, a system's own account, a page's `/users/…` route), and the files of keys (`.env`, `*.pem`), as `path:line: what`, never the value. A line that holds `personal:allow`, `gitleaks:allow` or `public-check:allow` is left alone, whole; `allow` names files left alone. Shapes only: no list of names travels with the kit. It reads today's files, not the history, and a `/home/…` route of a page can look like a home folder |
 | `@hub/web-kit/testing/migrations` | since 0.46.2: `releasedMigrations(repo)`, the app's migrations against those that went out: its last release's (the newest `v<number>…` tag) and the default branch's where the work left it, both where both are there, since an installed app is updated from the default branch; read from git with nothing run. Its `problems` name a migration changed or removed since, and a new one ordered before them: an installed store keeps the names of the migrations it ran, not their text. `null` when neither can be told (a shallow checkout), or, for an app without a tag, on the default branch's own commit with nothing changed |
 | `@hub/web-kit/testing/mqtt` | since 0.46.2, for an app's tests of its bus: `FakeBroker` (and its `FakeClient`), an in-memory stand-in for the `mqtt` package: `mqtt.connect`, retained messages (an empty one clears its topic, as a broker does), the filters `+` and `#`, `down` to play a broker that is off, `send`, `state`, `route`, `log`. |
@@ -701,6 +707,46 @@ mountPanels({ hub: "garden", draw: { tools: (data, content) => content.replaceCh
   keeps its last ones in the browser too, and opens on them when the server is off. Without `dir`, for data that should
   stay nowhere, the server says `no-store` and neither keeps any.
 
+### Where a read comes from (0.67.0)
+
+- **Hub d'apps**: `hubCommand(["status"])`, above.
+- **The brain**: `brainCommand(["projects", "--json"], { app: "garden" })` runs `brain projects --json`, or the program that
+  `GARDEN_BRAIN_CMD` names on a machine where `brain` is elsewhere.
+- **A file of this machine**, no program run:
+
+```ts
+import { dataFile, dataFiles } from "@hub/web-kit/hub/files";
+run: dataFile([{ setting: "GARDEN_DATA", file: "beds/list.json" }, { setting: "HUB_ROOT", file: "beds.json" }]),
+run: dataFiles([{ setting: "GARDEN_DATA", file: "*/plan.json" }]), // [{ id, doc }], id: what stands at the star
+```
+
+A setting is an environment variable that holds a folder's whole path. The first place whose setting is there is the only
+one read. A file missing from it is a failure the page says, and the next place is not tried: an old copy would pass for
+the real one. A link below the folder is refused, and no message names the folder. At the star, an id is made of small
+letters, digits and dashes: any other name, and a linked folder, is not taken as one of the documents.
+
+## A hub's server and its demo (`@hub/web-kit/hub/serve`, `/hub/demo`, 0.67.0)
+
+The part that every hub had as its own copy: the page, `/ui`, `/kit`, the health, the reads, the card, the menu of hubs and
+« Laisser allumée ». A hub made from `kit/template-hub` keeps three short files:
+
+```ts
+// src/app.ts: who it is
+export const hub: HubAbout = { id: "garden", label: "Jardin", root: appRoot(import.meta.url), search: true, routes: createApp() };
+// src/node/server.ts
+startHub(hub, reads(), { envVar: "GARDEN_PORT", fallback: 8990 });
+// tools/demo.ts
+await startDemo(hub, reads(), INVENTED, { envVar: "GARDEN_DEMO_PORT", fallback: 8991 });
+```
+
+- `routes` are the hub's own, taken before the common ones: its `/api/health` is there, else the kit's answers. As a
+  function, `routes: (reads) => …`, they are given the hub's reads. One that gives private data asks
+  `hubRequestAllowed(request, write)` (`hub/node`) first, as the common ones do.
+- `waiting: (reads) => 3` puts on its card the count of what waits for its owner. Leave it out while the hub does not know.
+- The demo runs none of the reads' programs and keeps nothing; the hub's own routes answer as they do in the hub. Its
+  documents go through the hub's real `shape`, and a read without an invented document stops it. With `HUB_DEMO_READY=1`
+  it listens once its lists are full, for `tests/pages.test.ts`.
+
 ## The app's switch « Laisser allumée » (`@hub/web-kit/hub/node`, ADR-2026-12-16-keep-on-switch)
 
 Whether this app's server starts with the session on this PC: the hub's machine file says it (`apps.<id>.warm`), the
@@ -835,7 +881,8 @@ loopback came from this machine or through a local proxy or tunnel in front of i
 then the last `X-Forwarded-For` entry that is not the loopback, the one the proxy added (since 0.25.0
 `CF-Connecting-IP` is not read there: a proxy that is not Cloudflare's passes on what the visitor wrote in it), else
 the shared bucket `loopback`. A peer that is not the loopback is counted as it is, its headers ignored; on Workers,
-`CF-Connecting-IP`. A header that is not an address is ignored. The counts live in the process's memory (at most
+`CF-Connecting-IP`. A header that is not an address is ignored. Since 0.66.0 an IPv6 address counts with its whole /64
+(`clientBlock`), since one home or phone holds that many addresses; an app that gives its own `key` keeps it. The counts live in the process's memory (at most
 `maxKeys` clients, 10 000), so a restart forgets them; on Workers they are one isolate's, a first line only.
 
 ## Sign-in and access (`@hub/web-kit/accounts` and `/access`, ADR-2026-12-25-kit-access-piece)
@@ -1303,6 +1350,30 @@ expect(await readsThatWrite(app, watch, (path) => app.request(path.replace(":id"
 ```
 
 What is due goes by the server's own round, not by whoever opens a page.
+
+## Who reaches what (`reachGaps`, 0.66.0)
+
+The guard says what a person may do in one space. This test says that no route forgot to ask it, and that the right
+person's object is the one looked at. Every route is asked by every person, and the answer compared with a table:
+
+```ts
+import { reachGaps } from "@hub/web-kit/testing";
+
+const PEOPLE = ["organiser", "helper", "neighbour"]; // neighbour: an organiser too, of another garden
+expect(await reachGaps(createGarden({ db }), PEOPLE, {
+  "GET /api/gardens": PEOPLE,
+  "GET /api/gardens/:id": ["organiser", "helper"],
+  "POST /api/gardens/:id/people": ["organiser"],
+}, (person, method, path) => freshGarden().request(path.replace(":id", garden.id), as(person, method)),
+  (person) => (person === "neighbour" ? ["Garden of the organiser"] : ["Garden of the neighbour"]))).toEqual([]);
+```
+
+The routes come from the app: a new one fails the test until the table says who may. Three things make it worth running:
+
+- **a person with every right, elsewhere.** A helper refused proves the role is asked; only the organiser of another
+  garden proves that the garden is asked. When one account can hold several roles or activities, one person for each;
+- **a right request.** The one who may must succeed, or the refusals prove nothing;
+- **`hidden`**, for the lists: they answer 200 to all, and it is what they hold that counts.
 
 ## Changing it (in hub)
 

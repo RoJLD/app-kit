@@ -1,6 +1,6 @@
 // What {name} reads: the closed list of the programs it runs, with fixed arguments, and what it keeps of each answer. A
-// hub's reads are jsonCommand("brain", [...]) or hubCommand([...]) (@hub/web-kit/hub/reads); this first one runs nothing,
-// and is there to be replaced.
+// hub's reads are brainCommand([...], { app: "{id}" }), hubCommand([...]) (@hub/web-kit/hub/reads), or a document of a folder
+// of this machine, dataFile([...]) (@hub/web-kit/hub/files); this first one runs nothing, and is there to be replaced.
 import { isRow, textOf, type HubRead } from "@hub/web-kit/hub/reads";
 
 export interface First {
