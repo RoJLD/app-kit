@@ -263,6 +263,84 @@ document.addEventListener("click", (e) => { if (e.target.closest("button")) draw
     expect(await probeApp({ root, env: ENV })).toEqual(['/: a click on "Next" empties what was typed in #note']);
   }, 120_000);
 
+  // A page of the garden's, its server answering a write after `ms`.
+  const answering = (page: string, ms = 0) => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(`<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>${page}</script></html>`)});`)
+      .replace("res.writeHead(201); res.end();", () => `setTimeout(() => { res.writeHead(201); res.end(); }, ${ms});`));
+    return root;
+  };
+
+  live("waits for a slow server, and for what the page sends next, before it says that a form cleared at once is lost", async () => {
+    // the form is cleared at the click, kept on the device, and sent after what was already waiting, as a queue does
+    const page = (kept: boolean) => `document.querySelector("main").innerHTML = '<input id="name" aria-label="name"><button>Add</button>'; const f = document.getElementById("name");
+document.querySelector("button").onclick = async () => { const name = f.value; f.value = ""; const send = (b) => fetch("/plants", { method: "POST", body: JSON.stringify(b) });
+await send({ name: "first" }); await new Promise((r) => setTimeout(r, 300)); if (${kept}) await send({ name }); };`;
+    expect(await probeApp({ root: answering(page(true), 4000), env: ENV })).toEqual([]);
+    expect(await probeApp({ root: answering(page(false), 1000), env: ENV })).toEqual(['/: a click on "Add" empties what was typed in #name']);
+  }, 120_000);
+
+  live("keeps a loss it has seen when the field goes away for a moment, or the page loads again", async () => {
+    const page = (then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+main.onclick = async (e) => { if (!e.target.closest("button")) return; draw(); ${then} };`;
+    const lost = ['/: a click on "Go" empties what was typed in #name'];
+    expect(await probeApp({ root: answering(page('await wait(700); main.textContent = "Loading"; await wait(150); draw();')), env: ENV })).toEqual(lost);
+    const t0 = Date.now();
+    expect(await probeApp({ root: answering(page('await fetch("/plants", { method: "POST", body: "{}" }); await wait(600); location.reload();')), env: ENV })).toEqual(lost);
+    expect(await probeApp({ root: answering(page('setInterval(() => fetch("/plants", { method: "POST", body: "{}" }), 300);')), env: ENV })).toEqual([expect.stringMatching(/^\/: a click on "Go" empties what was typed in #name/)]);
+    expect(Date.now() - t0).toBeLessThan(60_000);
+  }, 120_000);
+
+  live("sees a loss while a slow server has not answered, whatever the page does next, and tries on after a late reload", async () => {
+    const page = (first: string, then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button><button>On</button>'; }; draw(); const f = () => document.getElementById("name");
+f().value = sessionStorage.kept || ""; main.oninput = () => { sessionStorage.kept = f().value; }; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+main.onclick = async (e) => { if (!e.target.closest("button")) return; ${first} await fetch("/plants", { method: "POST", body: "{}" }); ${then} };`;
+    const tried = (first: string, then: string) => probeApp({ root: answering(page(first, then), 4000), env: ENV });
+    const lost = ["Go", "On"].map((b) => `/: a click on "${b}" empties what was typed in #name`);
+    const [said, left, kept, reloaded] = await Promise.all([tried("draw();", 'main.textContent = "Saved";'), tried("draw();", 'location.href = "/plants";'),
+      tried("", 'main.append("Saved"); await wait(100); location.reload();'), tried("sessionStorage.clear();", "location.reload();")]);
+    expect([said, left, kept, reloaded]).toEqual([lost, lost, [], lost]);
+  }, 120_000);
+
+  live("says what it found when the time runs out", async () => {
+    const page = `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name">' + Array.from({ length: 16 }, (_, i) => "<button>B" + String.fromCharCode(65 + i) + "</button>").join(""); }; draw();
+main.onclick = (e) => { if (e.target.closest("button")) { draw(); fetch("/plants", { method: "POST", body: "{}" }); } };`;
+    const lines = await probeApp({ root: answering(page, 3600_000), env: ENV, totalMs: 20_000 });
+    expect(lines[0]).toMatch(/^\/: a click on "BA" empties what was typed in #name, and the app had not answered/);
+    expect(lines.at(-1)).toMatch(/ran out|cut short|not finished/);
+    // cut while the other clicks are tried, after the typing pass
+    const many = `const draw = () => { document.querySelector("main").innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); document.querySelector("main").onclick = draw;
+document.body.insertAdjacentHTML("beforeend", Array.from({ length: 60 }, (_, i) => '<a class="c' + i + '" href="#x' + i + '">Link</a> ').join(""));`;
+    const cut = await probeApp({ root: answering(many), env: ENV, clicks: true, totalMs: 12_000 });
+    expect(cut.filter((l) => l.includes('"Go" empties'))).toHaveLength(1);
+    expect(cut.at(-1)).toMatch(/^not finished/);
+  }, 120_000);
+
+  live("a page that saves, then loads again, costs no wait", async () => {
+    const page = `document.querySelector("main").innerHTML = '<input id="name" aria-label="name">' + [1, 2, 3, 4].map((n) => '<button id="b' + n + '">B' + n + '</button>').join(""); const f = document.getElementById("name"); f.value = sessionStorage.kept || "";
+f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("main").onclick = async (e) => { if (!e.target.closest("button")) return; const r = await fetch("/plants", { method: "POST", body: "{}" }); if (r.ok) location.reload(); };`;
+    const t0 = Date.now();
+    expect(await probeApp({ root: answering(page), env: ENV })).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(45_000);
+  }, 120_000);
+
+  live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {
+    // kept on the server at each change: loaded again, the page shows what the last round typed
+    const page = `const main = document.querySelector("main"); fetch("/plants").then((r) => r.json()).then((all) => { main.innerHTML = '<input id="note" maxlength="1" aria-label="note"><button id="one">One</button><button id="two">Two</button>';
+const note = document.getElementById("note"); note.value = all.length ? all.at(-1).note : ""; note.onchange = () => fetch("/plants", { method: "POST", body: JSON.stringify({ note: note.value }) });
+document.getElementById("two").onclick = () => { note.value = ""; }; });`;
+    expect(await probeApp({ root: answering(page), env: ENV })).toEqual(['/: a click on "Two" empties what was typed in #note']);
+  }, 120_000);
+
+  live("says a page where nothing could be tried, and clicks the element shown when a hidden screen holds one too", async () => {
+    const page = `const main = document.querySelector("main"), row = '<button class="open">Fern</button>'; main.innerHTML = '<div hidden>' + row + '</div><input id="find" aria-label="find"><div id="list">' + row + '</div><p id="card"></p>';
+document.getElementById("find").oninput = (e) => { document.getElementById("list").innerHTML = e.target.value ? "" : row; };
+const card = () => { document.getElementById("card").innerHTML = '<input id="name" aria-label="name"><button>Water</button>'; };
+main.onclick = (e) => { if (e.target.closest("button")) card(); };`;
+    expect(await probeApp({ root: answering(page), env: ENV, pages: ["/", { url: "/", label: "card", scope: "#card", steps: [{ click: ".open" }] }] }))
+      .toEqual([expect.stringMatching(/^\/: nothing was tried: .*"Fern"/), 'card: a click on "Water" empties what was typed in #name']);
+  }, 120_000);
+
   live("never passes over a page it could not try", async () => {
     const lines = await probeApp({ root: garden(), env: ENV, pages: [{ url: "/", label: "card", steps: [{ click: ".none" }] }] });
     expect(lines).toEqual([expect.stringMatching(/^card: not tried: .*no element \.none/)]);

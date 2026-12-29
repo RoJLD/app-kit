@@ -193,8 +193,17 @@ const freePort = () => new Promise<number>((ok, ko) => {
 
 const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
+interface Started { origin: string; strayed: () => string[]; unread: () => string[]; stop: () => Promise<void> }
+
 /** The app, started on a throwaway store: where it answers, what it wrote in its own data/ since, and its end. */
-export async function startApp(app: AppStart): Promise<{ origin: string; strayed: () => string[]; unread: () => string[]; stop: () => Promise<void> }> {
+export async function startApp(app: AppStart): Promise<Started> {
+  for (let tries = 1; ; tries++) {
+    // Its port was free a moment ago; another program may have taken it since.
+    try { return await startOnce(app); } catch (e) { if (tries === 3 || !/did not start:[^]*EADDRINUSE/.test(String(e))) throw e; }
+  }
+}
+
+async function startOnce(app: AppStart): Promise<Started> {
   const env = app.env ?? recordOf(app.root).env ?? {}, startMs = app.startMs ?? 120_000;
   const stores = Object.keys(env).filter((k) => env[k]!.includes("{tmp}"));
   if (!app.stateless) {
@@ -266,7 +275,8 @@ export function linesOf(row: PageRow, clicks = false): string[] {
   const at = row.label, t = row.typing;
   if (row.error) return [`${at}: not tried: ${row.error}`];
   return [
-    ...(t?.lost ?? []).map((l) => `${at}: a click on "${l.button}" empties what was typed in ${l.fields.join(", ")}`),
+    ...(t?.lost ?? []).map((l) => `${at}: a click on "${l.button}" empties what was typed in ${l.fields.join(", ")}${l.unanswered ? ", and the app had not answered what it was sent yet" : ""}`),
+    ...(t && !t.clicked && t.untried?.length ? [`${at}: nothing was tried: once its fields are filled, ${t.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or no field holds what was typed (narrow its scope, or leave this page out)`] : []),
     ...(t?.by_typing?.length ? [`${at}: changing another field empties ${t.by_typing.join(", ")}`] : []),
     ...(t?.partial ? [`${at}: ${t.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
