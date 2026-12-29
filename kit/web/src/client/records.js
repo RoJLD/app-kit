@@ -520,6 +520,9 @@ export function createRecords({ lists, places = [], newId = () => crypto.randomU
       tell();
     },
 
+    /** Tells the listeners again: something they draw beside the records has changed (the files are there). */
+    redraw: tell,
+
     /** Gives up the writes that failed: the page shows what the place has. */
     discard() {
       for (const [key, w] of waiting) if (w.error && !w.running) waiting.delete(key);
@@ -969,6 +972,12 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
   /** Raised by each write: a read asked before it does not know it. */
   let writes = 0;
 
+  /** What the server said last, with a write in it. @param {any} data @param {Change} change */
+  const withChange = (data, { list, id, doc }) => {
+    const others = (data?.lists?.[list] ?? []).filter((/** @type {RecordDoc} */ d) => d.id !== id);
+    return { ...data, lists: { ...data?.lists, [list]: doc ? [...others, doc] : others } };
+  };
+
   /** The lists with this device's waiting writes over them. @param {readonly string[]} lists @param {any} data @param {PlaceEvents} events @param {boolean} sure */
   async function give(lists, data, events, sure) {
     const queued = await outbox.pending();
@@ -1035,13 +1044,27 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
 
     async write({ list, id, doc }) {
       writes += 1;
+      const session = await reads.session();
+      const keep = () => reads.change(path, (data) => withChange(data, { list, id, doc }), session);
       const event = await outbox.add({ list, record: id, doc });
+      // The copy on the device holds it from now on, whoever sends it (this page, a later one, the status chip): the
+      // server may stop before the next read, and the record of before would then be written over this one.
+      const keeping = keep();
       try {
         // A flush already running left before this event: the next one takes it.
         for (let turn = 0; turn < 3; turn += 1) {
           const answer = (await outbox.flush()).sent.find((r) => r.id === event.id);
-          if (answer?.status === "refused") throw new RecordRefused(String(answer.why ?? "le serveur a refusé cet enregistrement"));
-          if (answer) break;
+          if (answer?.status === "refused") {
+            await keeping;
+            await reads.get(path).catch(() => undefined);
+            throw new RecordRefused(String(answer.why ?? "le serveur a refusé cet enregistrement"));
+          }
+          if (answer) {
+            // Again: a read asked in between may have kept the lists without it.
+            await keeping;
+            await keep();
+            break;
+          }
         }
       } catch (error) {
         // Offline, or the server failed: kept in the outbox, sent later. The status chip says that it waits.
@@ -1060,6 +1083,7 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
         const res = await fetch(`${path}/replace`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ lists: all }) });
         if (!res.ok) throw new RecordRefused((await res.json().catch(() => null))?.why ?? `le serveur a répondu ${res.status}`);
         progress(total, total);
+        await reads.change(path, (data) => ({ ...data, lists: { ...data?.lists, ...all } }), await reads.session());
       } finally {
         writes += 1;
       }
