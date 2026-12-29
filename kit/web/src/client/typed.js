@@ -83,6 +83,8 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   const said = new WeakMap();
   /** The fields drawn again under the hand: the browser compares them with what they held then, and may say no « change ». @type {WeakSet<any>} */
   const moved = new WeakSet();
+  /** What was said for the browser, until something is typed there again. @type {WeakMap<any, string | boolean>} */
+  const told = new WeakMap();
   let drawing = 0, stamps = 0;
   /** The field in use, that a drawing may take away. @type {any} */
   let using = null;
@@ -96,10 +98,11 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     const el = e.target;
     if (!isField(el)) return;
     if (e.type === "change") {
-      if (drawing && el === using) return e.stopImmediatePropagation(); // some browsers say it as they take it away
+      // some browsers say it as they take the field away, or again after it was said for them
+      if ((drawing && el === using) || (e.isTrusted && told.get(el) === now(el))) return e.stopImmediatePropagation();
       const mine = touched.get(el);
       if (mine) touched.set(el, { ...mine, due: false });
-    }
+    } else told.delete(el);
     const value = now(el);
     // « change » comes after « input », when the field is left, saved meanwhile or not: said twice, typed once
     if (e.type !== "input" && said.get(el) === value) return;
@@ -109,14 +112,15 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   /** « change » said for the browser, once, when what was typed there was not said. @param {any} el */
   function tell(el) {
     if (!touched.get(el)?.due || now(el) === shown.get(el)) return;
+    told.set(el, now(el));
     el.dispatchEvent(new (page.defaultView ?? globalThis).Event("change", { bubbles: true }));
   }
   const onLeave = (/** @type {any} */ e) => { if (!drawing && moved.delete(e.target)) tell(e.target); };
-  const onEnter = (/** @type {any} */ e) => { if (e.key === "Enter" && !e.isComposing && e.target.localName === "input" && moved.has(e.target)) tell(e.target); };
+  const onEnter = (/** @type {any} */ e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.localName === "input" && moved.has(e.target)) tell(e.target); };
   page.addEventListener("input", onType, true);
   page.addEventListener("change", onType, true);
   page.addEventListener("focusout", onLeave, true);
-  page.addEventListener("keydown", onEnter, true);
+  page.addEventListener("keypress", onEnter); // none when the page kept the key for itself
   // a form put back to the page's values by its reset holds nothing of a hand
   const onReset = (/** @type {any} */ e) => { if (!e.defaultPrevented) for (const el of /** @type {any} */ (page.querySelectorAll(FIELDS))) if (el.form === e.target) { touched.delete(el); said.delete(el); } };
   page.addEventListener("reset", onReset);
@@ -156,7 +160,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       if (put(el, mine.value)) {
         touched.set(el, { ...mine, owed: false });
         said.set(el, mine.value);
-        if (mine.owed && drawing < 2) owing.push(el);
+        if (mine.owed) owing.push(el);
       }
       // a drawing inside another one: the outer one may write these fields again
       if (drawing < 2) held.delete(key);
@@ -190,7 +194,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
         if (typeof answered?.then === "function") throw new TypeError("typed.redraw: wait for the data first, then draw at once");
         if (key && page.activeElement !== was) focus(root, was, key, from, to);
       } finally {
-        if (!drawing) for (const el of owing.splice(0)) { if (el === page.activeElement) moved.add(el); else tell(el); }
+        if (!drawing) for (const el of new Set(owing.splice(0).filter((o) => o.isConnected))) { if (el === page.activeElement) moved.add(el); else tell(el); }
       }
     },
     /**
@@ -220,6 +224,6 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     /** Everything given up: another record, another screen. What the screen still shows is no longer kept. */
     clear() { held.clear(); touched = new WeakMap(); },
     /** Listens no more. */
-    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("focusout", onLeave, true); page.removeEventListener("keydown", onEnter, true); page.removeEventListener("reset", onReset); },
+    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("focusout", onLeave, true); page.removeEventListener("keypress", onEnter); page.removeEventListener("reset", onReset); },
   };
 }

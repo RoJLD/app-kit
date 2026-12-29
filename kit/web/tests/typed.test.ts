@@ -143,7 +143,7 @@ describe("what is typed, drawn again", () => {
     const html = '<input id="days" value="7"><input id="note">', use = (v: string) => { at("#days").focus(); type(at("#days"), v); };
     draw(html); use("30");
     typed.redraw(root, () => draw(html));
-    at("#days").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    at("#days").dispatchEvent(new KeyboardEvent("keypress", { key: "Enter", bubbles: true }));
     at("#days").blur();
     expect(sent).toEqual(["30"]);
     use("31");
@@ -158,6 +158,10 @@ describe("what is typed, drawn again", () => {
     typed.redraw(root, () => { const el = at("#days"); el.remove(); root.append(el); });
     at("#days").blur();
     expect(sent).toEqual(["30", "31", "32", "33"]);
+    use("34");
+    typed.redraw(at("#note"), () => typed.redraw(root, () => draw(html))); // a part asks for the whole
+    at("#days").blur();
+    expect(sent).toEqual(["30", "31", "32", "33", "34"]);
   });
 
   it("holds through a drawing inside another, and two in a row before the return", () => {
