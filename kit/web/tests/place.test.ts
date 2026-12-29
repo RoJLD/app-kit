@@ -431,6 +431,7 @@ describe("a server", () => {
     const script = readFileSync(join(folder, "install.sh"), "utf8");
     expect(script).toContain(`APP='garden'\nORIGIN='${AT}'\nSTORE='app.db'\n`);
     expect(script).not.toMatch(/\r|undefined|\[object/);
+    expect(script).toContain('*:/snap/*|*/bin/snap) FROM="snap\'s"');
     // The folders of an app installed by an earlier version: its code is replaced there, its data found there.
     expect(script).toContain(`CODE=/opt/${HUB_FOLDER}/$APP\nDATA=/var/lib/${HUB_FOLDER}/$APP\n`);
     expect(script).toContain(`install -d -m 755 /opt/${HUB_FOLDER} /var/lib/${HUB_FOLDER}\n`);
