@@ -316,11 +316,11 @@ main.onclick = (e) => { if (e.target.closest("button")) { draw(); fetch("/plants
     expect(lines.at(-1)).toMatch(/ran out|cut short|not finished/);
     // cut while the other clicks are tried, after the typing pass
     const many = `const draw = () => { document.querySelector("main").innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); document.querySelector("main").onclick = draw;
-document.body.insertAdjacentHTML("beforeend", Array.from({ length: 60 }, (_, i) => '<a class="c' + i + '" href="#x' + i + '">Link</a> ').join(""));`;
+document.body.insertAdjacentHTML("beforeend", Array.from({ length: 200 }, (_, i) => '<a class="c' + i + '" href="#x' + i + '">Link</a> ').join(""));`;
     const cut = await within([12_000, 30_000, 60_000], '"Go" empties', (totalMs) => probeApp({ root: answering(many), env: ENV, clicks: true, totalMs }));
     expect(cut.filter((l) => l.includes('"Go" empties'))).toHaveLength(1);
     expect(cut.at(-1)).toMatch(/^not finished/);
-  }, 300_000);
+  }, 600_000);
 
   live("a page that saves, then loads again, costs no wait", async () => {
     const page = (save: string) => `document.querySelector("main").innerHTML = '<input id="name" aria-label="name">' + ["A", "B", "C", "D"].map((n) => '<button id="b' + n + '">' + n + '</button>').join(""); const f = document.getElementById("name"); f.value = sessionStorage.kept || "";
@@ -328,7 +328,7 @@ f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("ma
     const took = async (save: string) => { const t0 = Date.now(); expect(await probeApp({ root: answering(page(save)), env: ENV })).toEqual([]); return Date.now() - t0; };
     // held to this machine's own time without the save: a request thought unanswered costs ten seconds a button
     const without = await took("");
-    expect(await took('await fetch("/plants", { method: "POST", body: "{}" });')).toBeLessThan(2 * without + 15_000);
+    expect(await took('await fetch("/plants", { method: "POST", body: "{}" });')).toBeLessThan(1.5 * without + 10_000);
   }, 300_000);
 
   live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {
