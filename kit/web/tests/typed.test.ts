@@ -213,6 +213,15 @@ describe("what was saved or given up", () => {
     expect(values()).toEqual(["", "7", "Ivy", "spots"]);
   });
 
+  it("goes with the reset of its own form, wherever the field is", () => {
+    const TIED = '<form id="f"></form><form id="g"></form><input id="mine" form="f"><input id="other" form="g">';
+    draw(TIED);
+    type(at("#mine"), "typed"); type(at("#other"), "typed");
+    told(at("#f"), "reset");
+    typed.redraw(root, () => draw(TIED));
+    expect(values()).toEqual(["", "typed"]);
+  });
+
   it("is kept when the save failed, and let go by the one that did it", () => {
     fill();
     typed.saving(at("#add")); // it failed: never called

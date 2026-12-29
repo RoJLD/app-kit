@@ -94,7 +94,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   page.addEventListener("input", onType, true);
   page.addEventListener("change", onType, true);
   // a form put back to the page's values by its reset holds nothing of a hand
-  const onReset = (/** @type {any} */ e) => { if (!e.defaultPrevented) for (const el of e.target.querySelectorAll(FIELDS)) { touched.delete(el); said.delete(el); } };
+  const onReset = (/** @type {any} */ e) => { if (!e.defaultPrevented) for (const el of /** @type {any} */ (page.querySelectorAll(FIELDS))) if (el.form === e.target) { touched.delete(el); said.delete(el); } };
   page.addEventListener("reset", onReset);
 
   /** The fields of a part of the page, each under its own words. @param {any} root @returns {Map<string, any>} */
