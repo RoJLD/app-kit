@@ -137,6 +137,29 @@ describe("what is typed, drawn again", () => {
     expect(sent).toEqual(["30", "32"]);
   });
 
+  it("says it too on Enter, when the drawing gave the focus elsewhere, and when the field comes back later", () => {
+    const sent: string[] = [];
+    root.addEventListener("change", (e) => sent.push((e.target as HTMLInputElement).value));
+    const html = '<input id="days" value="7"><input id="note">', use = (v: string) => { at("#days").focus(); type(at("#days"), v); };
+    draw(html); use("30");
+    typed.redraw(root, () => draw(html));
+    at("#days").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    at("#days").blur();
+    expect(sent).toEqual(["30"]);
+    use("31");
+    typed.redraw(root, () => { draw(html); at("#note").focus(); });
+    expect(sent).toEqual(["30", "31"]);
+    use("32");
+    typed.redraw(root, () => draw("<p>Wait</p>"));
+    expect(sent).toEqual(["30", "31"]);
+    typed.redraw(root, () => draw(html));
+    expect([sent, at("#days").value]).toEqual([["30", "31", "32"], "32"]);
+    use("33");
+    typed.redraw(root, () => { const el = at("#days"); el.remove(); root.append(el); });
+    at("#days").blur();
+    expect(sent).toEqual(["30", "31", "32", "33"]);
+  });
+
   it("holds through a drawing inside another, and two in a row before the return", () => {
     const html = '<input id="a"><section id="in"><input id="b"></section>';
     draw(html);

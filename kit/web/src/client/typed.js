@@ -72,7 +72,7 @@ function keyOf(el, root) {
 
 /** @param {{ document?: Document }} [options] */
 export function createTyped({ document: page = globalThis.document } = {}) {
-  /** @typedef {{ key: string, value: string | boolean, stamp: number, due?: boolean }} Typed the stamp changes each time someone types; due: no « change » since */
+  /** @typedef {{ key: string, value: string | boolean, stamp: number, due?: boolean, owed?: boolean }} Typed the stamp changes each time someone types; due: no « change » since; owed: a drawing took the field away in use, so the browser may say none */
   /** What was typed, by its field's words, while its field is away. @type {Map<string, Typed>} */
   const held = new Map();
   /** The fields someone changed since the last clear(). @type {WeakMap<any, Typed>} */
@@ -86,6 +86,8 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   let drawing = 0, stamps = 0;
   /** The field in use, that a drawing may take away. @type {any} */
   let using = null;
+  /** The fields given back that a drawing took away in use. @type {any[]} */
+  let owing = [];
 
   const isField = (/** @type {any} */ el) => !!el?.matches?.(FIELDS);
   const group = (/** @type {any} */ el) => /** @type {any[]} */ (Array.from(page.querySelectorAll("input[type=radio]"))).filter((r) => r.name === el.name && r.form === el.form);
@@ -104,14 +106,17 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     said.set(el, value);
     touched.set(el, { key: touched.get(el)?.key ?? keyOf(el), value, stamp: ++stamps, due: e.type === "input" });
   };
-  const onLeave = (/** @type {any} */ e) => {
-    const el = e.target;
-    if (drawing || !moved.delete(el) || !touched.get(el)?.due || now(el) === shown.get(el)) return;
+  /** « change » said for the browser, once, when what was typed there was not said. @param {any} el */
+  function tell(el) {
+    if (!touched.get(el)?.due || now(el) === shown.get(el)) return;
     el.dispatchEvent(new (page.defaultView ?? globalThis).Event("change", { bubbles: true }));
-  };
+  }
+  const onLeave = (/** @type {any} */ e) => { if (!drawing && moved.delete(e.target)) tell(e.target); };
+  const onEnter = (/** @type {any} */ e) => { if (e.key === "Enter" && !e.isComposing && e.target.localName === "input" && moved.has(e.target)) tell(e.target); };
   page.addEventListener("input", onType, true);
   page.addEventListener("change", onType, true);
   page.addEventListener("focusout", onLeave, true);
+  page.addEventListener("keydown", onEnter, true);
   // a form put back to the page's values by its reset holds nothing of a hand
   const onReset = (/** @type {any} */ e) => { if (!e.defaultPrevented) for (const el of /** @type {any} */ (page.querySelectorAll(FIELDS))) if (el.form === e.target) { touched.delete(el); said.delete(el); } };
   page.addEventListener("reset", onReset);
@@ -138,7 +143,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       const key = mine.key || words;
       // of radios, only the chosen one says something
       if (el.type === "radio" && !el.checked) held.delete(key);
-      else held.set(key, { ...mine, key, value: now(el) });
+      else held.set(key, { ...mine, key, value: now(el), owed: mine.owed || (el === using && mine.due) });
     }
   }
 
@@ -148,10 +153,24 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       const mine = held.get(key);
       if (!mine) continue;
       if (!touched.has(el)) shown.set(el, showing(el));
-      if (put(el, mine.value)) { touched.set(el, mine); said.set(el, mine.value); }
+      if (put(el, mine.value)) {
+        touched.set(el, { ...mine, owed: false });
+        said.set(el, mine.value);
+        if (mine.owed && drawing < 2) owing.push(el);
+      }
       // a drawing inside another one: the outer one may write these fields again
       if (drawing < 2) held.delete(key);
     }
+  }
+
+  /** The focus, given back to the field that was in use, with its cursor. @param {any} root @param {any} was @param {string} key @param {any} from @param {any} to */
+  function focus(root, was, key, from, to) {
+    if (page.activeElement && page.activeElement !== page.body) return; // the drawing chose another
+    const again = root.contains(was) ? [was] : Array.from(root.querySelectorAll("input, select, textarea, button, a[href], summary")).filter((el) => keyOf(el, root) === key);
+    if (again.length !== 1) return;
+    const el = /** @type {any} */ (again[0]);
+    el.focus({ preventScroll: true });
+    try { if (typeof from === "number") el.setSelectionRange(from, to); } catch { /* not a field of text */ }
   }
 
   return {
@@ -164,18 +183,15 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       const outer = using;
       using = key ? was : null;
       drawing++;
-      /** @type {any} */
-      let answered;
-      try { keep(root); answered = draw(); } finally { restore(root); drawing--; using = outer; }
-      if (typeof answered?.then === "function") throw new TypeError("typed.redraw: wait for the data first, then draw at once");
-      if (!key || page.activeElement === was) return;
-      if (page.activeElement && page.activeElement !== page.body && page.activeElement !== was) return; // the drawing chose another
-      const again = root.contains(was) ? [was] : Array.from(root.querySelectorAll("input, select, textarea, button, a[href], summary")).filter((el) => keyOf(el, root) === key);
-      if (again.length !== 1) return;
-      const el = /** @type {any} */ (again[0]);
-      el.focus({ preventScroll: true });
-      if (el !== was && touched.has(el)) moved.add(el);
-      try { if (typeof from === "number") el.setSelectionRange(from, to); } catch { /* not a field of text */ }
+      try {
+        /** @type {any} */
+        let answered;
+        try { keep(root); answered = draw(); } finally { restore(root); drawing--; using = outer; }
+        if (typeof answered?.then === "function") throw new TypeError("typed.redraw: wait for the data first, then draw at once");
+        if (key && page.activeElement !== was) focus(root, was, key, from, to);
+      } finally {
+        if (!drawing) for (const el of owing.splice(0)) { if (el === page.activeElement) moved.add(el); else tell(el); }
+      }
     },
     /**
      * As a save starts. Answers what to call once it is done: what these fields held is no longer kept, and what someone
@@ -204,6 +220,6 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     /** Everything given up: another record, another screen. What the screen still shows is no longer kept. */
     clear() { held.clear(); touched = new WeakMap(); },
     /** Listens no more. */
-    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("focusout", onLeave, true); page.removeEventListener("reset", onReset); },
+    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("focusout", onLeave, true); page.removeEventListener("keydown", onEnter, true); page.removeEventListener("reset", onReset); },
   };
 }
