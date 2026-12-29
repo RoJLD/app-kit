@@ -90,6 +90,8 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/reads` | the page's last data (0.12.0, ADR-2026-12-23-page-first-reads), a browser module like the outbox, served under `/kit/reads.js`. `createReads({ store, fetch, now, timeoutMs, storeMs })` gives `get(path)`, `last(path)` and `clear()`; `indexedDbReads(name)`, `memoryReads()`, `keepable(res)`, `ageText(at, { now, locale })`, `ReadError` |
 | `@hub/web-kit/client/records` | the page's records (0.36.1, ADR-2026-12-25-kit-page-base, below), a browser module served under `/kit/records.js`: `createRecords({ lists, places })`, `artifactPlace({ own })`, `serverPlace(name)`, `localPlace(name)`, `memoryPlace(initial)`, `RecordRefused`, `MAX_RECORD_BYTES` |
 | `@hub/web-kit/records` | their server side (0.36.1): `RECORDS_MIGRATION`, `recordsRoutes({ db, lists, ownerOf, check })` (`GET` and `POST /api/records`). No Node import (Workers) |
+| `@hub/web-kit/vault` | an app's records sealed on the disk (0.56.0, ADR-2026-12-25-kit-vault, below): `createVault({ db, age, lists, recovery, inbox })`, `VAULT_MIGRATION`. Node only; the app installs `age-encryption` |
+| `@hub/web-kit/client/vault` | the page's side (0.56.0), served under `/kit/vault.js`: `createVault()` (`create`, `open`, `close`, `changePhrase`, `subscribe`) and its `place()` for the records |
 | `@hub/web-kit/files`, `/files/node`, `/files/immich` | the files of the records (0.43.0, ADR-2026-12-25-kit-files, below): `FILES_MIGRATION`, `filesRoutes({ db, places, defaults, general, immich, ownerOf, mayChoose })`; `folderPlace(dir)`, `commonFiles({ app })`; `immichPlace()` |
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
@@ -348,6 +350,51 @@ routes.route("/", filesRoutes({ db,
 - **In an artifact**: the capability `assets`, images, PDF, videos and text, no sound nor HEIC. `files.follow` removes a file
   there only a day after no record names it. `page-bundle.mjs` writes `files.global.js` (`HubFiles`).
 - `records.dump()` names the files without holding them: moving an artifact's files to the app is still to build.
+
+## The vault (`@hub/web-kit/vault`, ADR-2026-12-25-kit-vault)
+
+The same records, sealed on the disk and opened by a phrase, for what a stolen PC, a copied backup or another program must
+not read. Install the library in the app (`pnpm add age-encryption`) and copy `VAULT_MIGRATION` to `migrations/`.
+
+```ts
+import * as age from "age-encryption";
+import { createVault } from "@hub/web-kit/vault";
+
+const vault = createVault({ db, age, lists: ["entries", "facts"], inbox: ["facts"], recovery: "age1..." }); // public half only
+routes.route("/", vault.routes);
+await vault.add("facts", { id: "f-8c1e", text });   // what the hub tells the app, the vault closed or not
+```
+
+```js
+import { createRecords } from "/kit/records.js";
+import { createVault } from "/kit/vault.js";
+const vault = createVault();
+let records = null;
+vault.subscribe(() => {
+  const { state } = vault.status();                       // loading, new, closed, open, away
+  if (state !== "open") { records?.close(); records = null; return drawLock(state); }   // nothing of it left on the screen
+  if (records) return;
+  records = createRecords({ lists: ["entries", "facts"], places: [vault.place()] });
+  records.subscribe(draw);
+});
+```
+
+- **At the creation**, propose `await vault.draw()` (six words at random), have it typed again, and show the end of
+  `status().recovery`, so the person sees which recovery key it is.
+- **A change of phrase or of recovery key** draws a new key and seals every record again: what is written after it does not open
+  with a former phrase or key, not even with an old copy of the file. The old copies still open what they hold.
+- **An id says nothing**: ids, lists and days are in clear. No date of a journal, no name of a paper in an id.
+- **`open(phrase)`** takes about a second. It rejects with a `VaultError` whose `why` is for the person.
+- **Say `status().unreadable`** when it is not zero: records that did not open.
+- **Test the way back before any real data**, on a copy your backup made, in your own terminal:
+  `node vendor/hub-web-kit/src/vault/rescue.ts check <copy.db>`, then the same with `--recovery`. `phrase --recovery` gives a
+  new phrase, `export --out <file>` writes everything in clear.
+- **Never log a record, a phrase or a request's body** in an app that has a vault, and keep `/api/` out of its service worker.
+- **What stays visible** to whoever has the file: the lists' names, the ids, how many records there are, their size and the day
+  each was written.
+- **What it does not do**: protect what is open from a program that reads the app's memory or the page; notice a record removed,
+  or put back to an older version, by a program that writes the file; bring anything back once the phrase and the recovery key
+  are both lost.
 
 ## Places (`@hub/web-kit/client/lieux`, ADR-2026-12-25-lieux-place-format)
 
