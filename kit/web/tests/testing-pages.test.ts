@@ -280,9 +280,28 @@ await send({ name: "first" }); await new Promise((r) => setTimeout(r, 300)); if 
     expect(await probeApp({ root: answering(page(false), 1000), env: ENV })).toEqual(['/: a click on "Add" empties what was typed in #name']);
   }, 120_000);
 
+  live("keeps a loss it has seen when the field goes away for a moment, or the page loads again", async () => {
+    const page = (then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+main.onclick = async (e) => { if (!e.target.closest("button")) return; draw(); ${then} };`;
+    const lost = ['/: a click on "Go" empties what was typed in #name'];
+    expect(await probeApp({ root: answering(page('await wait(700); main.textContent = "Loading"; await wait(150); draw();')), env: ENV })).toEqual(lost);
+    const t0 = Date.now();
+    expect(await probeApp({ root: answering(page('await fetch("/plants", { method: "POST", body: "{}" }); await wait(600); location.reload();')), env: ENV })).toEqual(lost);
+    expect(await probeApp({ root: answering(page('setInterval(() => fetch("/plants", { method: "POST", body: "{}" }), 300);')), env: ENV })).toEqual([expect.stringMatching(/^\/: a click on "Go" empties what was typed in #name/)]);
+    expect(Date.now() - t0).toBeLessThan(60_000);
+  }, 120_000);
+
+  live("a page that saves, then loads again, costs no wait", async () => {
+    const page = `document.querySelector("main").innerHTML = '<input id="name" aria-label="name">' + [1, 2, 3, 4].map((n) => '<button id="b' + n + '">B' + n + '</button>').join(""); const f = document.getElementById("name"); f.value = sessionStorage.kept || "";
+f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("main").onclick = async (e) => { if (!e.target.closest("button")) return; const r = await fetch("/plants", { method: "POST", body: "{}" }); if (r.ok) location.reload(); };`;
+    const t0 = Date.now();
+    expect(await probeApp({ root: answering(page), env: ENV })).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(45_000);
+  }, 120_000);
+
   live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {
     // kept on the server at each change: loaded again, the page shows what the last round typed
-    const page = `const main = document.querySelector("main"); fetch("/plants").then((r) => r.json()).then((all) => { main.innerHTML = '<input id="note" aria-label="note"><button id="one">One</button><button id="two">Two</button>';
+    const page = `const main = document.querySelector("main"); fetch("/plants").then((r) => r.json()).then((all) => { main.innerHTML = '<input id="note" maxlength="6" aria-label="note"><button id="one">One</button><button id="two">Two</button>';
 const note = document.getElementById("note"); note.value = all.length ? all.at(-1).note : ""; note.onchange = () => fetch("/plants", { method: "POST", body: JSON.stringify({ note: note.value }) });
 document.getElementById("two").onclick = () => { note.value = ""; }; });`;
     expect(await probeApp({ root: answering(page), env: ENV })).toEqual(['/: a click on "Two" empties what was typed in #note']);

@@ -15,7 +15,7 @@
 // A click that loads the same page again (a reload, a form sent the browser's own way, another ?query) is read on the new document.
 //
 // A field found emptied is read again until the page has nothing left to send: a form cleared at once and sent after, or a
-// slow server, is not a loss. Still unanswered after ANSWER_MS, it is said as such (unanswered).
+// slow server, is not a loss. Still unanswered when the pass has waited enough (ANSWER_MS), it is said as such (unanswered).
 //
 // Each load fills other values than the one before: a page that saves as one types would else hold them already.
 //
@@ -49,12 +49,12 @@ interface Pass {
   scope: string | undefined;
   resets: readonly string[] | undefined;
   budgetMs: number;
-  /** How long a page may take to send what it cleared: ANSWER_MS by default. */
+  /** How long the pass may wait in all for the app's answers, half of it at most for one button: ANSWER_MS by default. */
   answerMs?: number;
 }
 
-/** How long a server may take to answer before a field emptied by a click is told as such: a busy Windows machine takes seconds. */
-export const ANSWER_MS = 20_000;
+/** A busy Windows machine takes seconds to answer one request; a page that never stops asking must not take the whole run. */
+export const ANSWER_MS = 40_000;
 /** Nothing sent, nothing waited for during this long: the page has said all it had to. */
 const SILENT_MS = 600;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -127,7 +127,8 @@ export function fillAll(scope?: string, round = 0): string {
       set(e, 'value', String(v));
     } else {
       let v = FIXED[e.type] || 'typed' + n + 'x' + (round || ''); if (e.type === 'email') v += '@example.org'; if (e.type === 'url') v = 'https://example.org/' + v;
-      if (e.maxLength > 0) v = v.slice(0, e.maxLength);
+      // a short field keeps what changes from one round and one field to the next
+      if (e.maxLength > 0 && v.length > e.maxLength) v = (round.toString(36) + n.toString(36) + v).slice(0, e.maxLength);
       set(e, 'value', v);
     }
     const v = valueOf(e);
@@ -154,11 +155,13 @@ export function aim(scope: string | undefined, action: string): string {
 })()`;
 }
 
-/** In the page: the fields still shown that hold the page's value again, or nothing. typed: what was typed, given again to a new document. */
+/** In the page: the fields still shown that hold the page's value again, or nothing (emptied), and those that hold something else (held). typed: what was typed, given again to a new document. */
 export function readBack(scope?: string, typed?: readonly Filled[]): string {
   return `(() => { ${typed ? `window.__hubTyped = ${JSON.stringify(typed)};` : "if (!window.__hubTyped) return null;"} ${REACH(scope)}
   // bridged: what the page told a caller's stand-in for its server (./probe.ts, Hooks.install), which no network event shows
-  return { bridged: window.__hubClicks.bridged || [], emptied: window.__hubTyped.filter((t) => { const e = at(t); if (!e || !shown(e)) return false; const now = valueOf(e); return now !== t.v && (now === t.was || now === ''); }) };
+  const on = window.__hubTyped.map((t) => { const e = at(t); return e && shown(e) ? { t, now: valueOf(e) } : null; }).filter(Boolean);
+  const bare = ({ t, now }) => now !== t.v && (now === t.was || now === '');
+  return { bridged: window.__hubClicks.bridged || [], emptied: on.filter(bare).map((x) => x.t), held: on.filter((x) => !bare(x)).map((x) => x.t) };
 })()`;
 }
 
@@ -183,7 +186,7 @@ export async function typingPass({ ev, load, rest, where, click, sent, scope, re
   const { fields, buttons }: { fields: number; buttons: { action: string; text: string; path: string; givesUp: boolean }[] } = await ev(reachable(scope, resets));
   const out: Typing = { fields, clicked: 0, lost: [], skipped: buttons.filter((b) => b.givesUp).map((b) => b.text) };
   if (!fields) return out;
-  let round = 0;
+  let round = 0, waitMs = answerMs;
   const untried: string[] = [];
   const byTyping = new Set<string>();
   for (const b of buttons) {
@@ -201,20 +204,27 @@ export async function typingPass({ ev, load, rest, where, click, sent, scope, re
       out.clicked++;
       const now = await where();
       if (now === "left" || now === "asked") continue;
-      const read = async () => {
-        const back: { emptied: Filled[]; bridged: Sent[] } | null = await ev(readBack(scope, now === "again" ? at.typed : undefined));
-        return back ? lostOf(back.emptied, [...sent, ...back.bridged]) : [];
-      };
-      let lost = await read();
-      const t0 = Date.now();
-      let seen = sent.length, last = t0;
+      const read = (): Promise<{ emptied: Filled[]; held: Filled[]; bridged: Sent[] } | null> => ev(readBack(scope, now === "again" ? at.typed : undefined));
       const waiting = () => sent.some((q) => q.done === false);
-      while (lost.length && Date.now() - last < SILENT_MS && Date.now() - t0 < answerMs) {
+      const t0 = Date.now(), over = t0 + Math.min(waitMs, answerMs / 2);
+      while (waiting() && Date.now() < over) await sleep(50);
+      if (Date.now() - t0 > 100) await rest();
+      // Seen emptied once, a field stays so until it holds something again on the screen, or an accepted request carried it:
+      // one that is only gone for a moment (a page that says « Loading… », or that loads again) was not given back.
+      const emptied = new Map<string, Filled>();
+      const lost = (back: Awaited<ReturnType<typeof read>>) => {
+        for (const t of back?.held ?? []) emptied.delete(JSON.stringify(t));
+        for (const t of back?.emptied ?? []) emptied.set(JSON.stringify(t), t);
+        return lostOf([...emptied.values()], [...sent, ...(back?.bridged ?? [])]);
+      };
+      let found = lost(await read()), seen = sent.length, last = Date.now();
+      while (found.length && Date.now() - last < SILENT_MS && Date.now() < over) {
         await sleep(50);
-        if (waiting() || sent.length !== seen) { seen = sent.length; last = Date.now(); continue; }
-        lost = await read();
+        if (waiting() || sent.length !== seen) { seen = sent.length; last = Date.now(); }
+        else found = lost(await read());
       }
-      if (lost.length) out.lost.push({ button: b.text, path: b.path, fields: [...new Set(lost.map((t) => t.name))], ...(waiting() ? { unanswered: true as const } : {}) });
+      waitMs -= Date.now() - t0;
+      if (found.length) out.lost.push({ button: b.text, path: b.path, fields: [...new Set(found.map((t) => t.name))], ...(waiting() ? { unanswered: true as const } : {}) });
     } catch (e) {
       out.partial = `the typing pass stopped at "${b.text}": ${e instanceof Error ? e.message : String(e)}`;
       break;

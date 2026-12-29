@@ -290,6 +290,8 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
     }
     if (msg.method === "Page.downloadWillBegin" || msg.method === "Browser.downloadWillBegin") events.download++;
     if (msg.method === "Page.fileChooserOpened") events.chooser++;
+    // another document in the tab: what the last one had under way is over, and the browser may never say so
+    if (msg.method === "Page.frameNavigated" && msg.params.frame?.id === targetId) for (const q of sent) q.done = true;
     if (msg.method === "Network.requestWillBeSent" && msg.params.request.method !== "GET") sent.push({ id: msg.params.requestId, body: msg.params.request.postData || "", ok: false, done: false, unread: !!msg.params.request.hasPostData && !msg.params.request.postData });
     if (msg.method === "Network.responseReceived") for (const q of sent) if (q.id === msg.params.requestId) q.ok = msg.params.response.status < 400;
     if (msg.method === "Network.loadingFinished" || msg.method === "Network.loadingFailed") for (const q of sent) if (q.id === msg.params.requestId) q.done = true;
@@ -428,7 +430,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await s("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await s("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await sleep(opts.clickMs);
-        for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 10_000;) await sleep(50);
+        for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 3000;) await sleep(50);
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };
@@ -543,7 +545,9 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
   }
   // The whole run ends by total_ms (default 10 min): a browser that hangs or a machine too slow is an error that says
   // so, never a run that waits for ever nor a pass.
-  const totalMs = req.total_ms || 600000;
+  const totalMs = req.total_ms || 600000, end = Date.now() + totalMs;
+  // a page's typing pass stops before the run does, so that what it found is said
+  const inTime = () => ({ ...opts, typingMs: Math.max(1000, Math.min(opts.typingMs, end - Date.now() - Math.min(20_000, totalMs / 4))) });
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, ko) => { timer = setTimeout(() => ko(new Error(`the probe did not end in ${totalMs} ms (a slow machine or a hung browser): run one target alone`)), totalMs); });
   let cdp: Cdp;
@@ -558,7 +562,7 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
         answer.targets.push(out);
         const { server, origin } = t.origin ? { server: null, origin: liveOrigin(t.origin) } : await serve(t.mounts || []);
         if (t.origin) await seed(origin, t.seed);
-        try { for (const p of t.pages || []) out.pages.push(await probePage(cdp, origin, p, opts, hooks, t.name)); }
+        try { for (const p of t.pages || []) out.pages.push(await probePage(cdp, origin, p, inTime(), hooks, t.name)); }
         finally { if (server) server.close(); }
       }
     };
