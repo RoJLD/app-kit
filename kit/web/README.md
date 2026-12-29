@@ -305,7 +305,8 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
 - **A sign-out right after a write does not lose it** (0.56.1): `outbox.signOut()` sends it, or keeps it for its author. From
   0.55.0 to 0.56.0 a write waited for the browser's store before it went in the outbox, so the one made just before a
   sign-out was lost, or was sent as the next person when that store was slow.
-- **A refused write leaves the kept copy as it was** (0.56.1), even when the server stops just after.
+- **A write refused as it is made is taken back out of the kept copy** (0.56.1), even when the server stops just after; the
+  server is then asked again.
 - **The last write that arrives wins, whole record.** Two people who change the same one at once: one is lost, and a write
   made offline can cover a newer one. Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
