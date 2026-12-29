@@ -51,13 +51,12 @@ describe("what is typed, drawn again", () => {
     expect(picked()).toEqual(["s"]);
   });
 
-  it("keeps a field emptied by hand when a script had filled it, and lets go one put back as it was", () => {
+  it("keeps a field emptied by hand when a script had filled it, and one put back as it was", () => {
     const page = (v: string) => { draw('<input id="a"><input id="b" type="checkbox"><input id="c">'); at("#a").value = v; at("#b").checked = true; at("#c").value = v; };
     page("15");
-    for (const id of ["#a", "#b", "#c"]) told(at(id), "focusin");
     type(at("#a"), ""); type(at("#b"), false); type(at("#c"), "16"); type(at("#c"), "15");
     typed.redraw(root, () => page("20"));
-    expect([at("#a").value, at("#b").checked, at("#c").value]).toEqual(["", false, "20"]);
+    expect([at("#a").value, at("#b").checked, at("#c").value]).toEqual(["", false, "15"]);
   });
 
   it("keeps what is typed over what a script writes in a field the drawing left there", () => {
@@ -188,6 +187,23 @@ describe("what was saved or given up", () => {
     saved();
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["", "45", "Ivy", "spots"]);
+  });
+
+  it("keeps the old value put back during the save", () => {
+    fill();
+    const saved = typed.saving(at("#name"));
+    type(at("#name"), "Fern");
+    saved();
+    typed.redraw(root, () => draw(FORM.replace("Fern", "Ivy")));
+    expect(at("#name").value).toBe("Fern");
+  });
+
+  it("is not typed again when the field is left after its save", () => {
+    fill();
+    typed.saving(at("#name"))();
+    told(at("#name"), "change");
+    typed.redraw(root, () => draw(FORM.replace("Fern", "Elm")));
+    expect(at("#name").value).toBe("Elm");
   });
 
   it("is kept when the save failed, and let go by the one that did it", () => {

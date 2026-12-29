@@ -11,8 +11,8 @@
 //
 //   typed.clear();                                       another record, another screen: nothing goes from one to the other
 //
-// Kept: a field someone changed (its input or change event), unless they put back what it held. One that nobody touched
-// takes the page's new value, whether the page wrote it in its HTML or set it by script. A field that is not drawn for a
+// Kept: a field someone changed (its input or change event), even back to what it held. One that nobody touched takes the
+// page's new value, whether the page wrote it in its HTML or set it by script. A field that is not drawn for a
 // while finds its text again when it comes back, until clear().
 //
 // A field is found again by its id, its data-key, or its name with what is around it: a form, or a row with a data-key or
@@ -73,22 +73,24 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   const held = new Map();
   /** The fields someone changed since the last clear(). @type {WeakMap<any, Typed>} */
   let touched = new WeakMap();
-  /** What a field showed before anyone changed it; of a radio, the one chosen in its group. @type {WeakMap<any, any>} */
+  /** What the page showed in a field given its text back; of a radio, the one chosen in its group. @type {WeakMap<any, any>} */
   const shown = new WeakMap();
+  /** What each field held when it last said so. @type {WeakMap<any, string | boolean>} */
+  const said = new WeakMap();
   let drawing = 0, stamps = 0;
 
   const isField = (/** @type {any} */ el) => !!el?.matches?.(FIELDS);
   const group = (/** @type {any} */ el) => /** @type {any[]} */ (Array.from(page.querySelectorAll("input[type=radio]"))).filter((r) => r.name === el.name && r.form === el.form);
   const showing = (/** @type {any} */ el) => (el.type === "radio" ? group(el).find((r) => r.checked) ?? null : now(el));
-  const onFocus = (/** @type {any} */ e) => { if (isField(e.target) && !touched.has(e.target)) shown.set(e.target, showing(e.target)); };
   const onType = (/** @type {any} */ e) => {
     const el = e.target;
     if (!isField(el)) return;
-    const was = touched.get(el), value = now(el);
-    // « change » comes after « input »: said twice, typed once
-    if (e.type === "input" || was?.value !== value) touched.set(el, { key: was?.key ?? keyOf(el), value, stamp: ++stamps });
+    const value = now(el);
+    // « change » comes after « input », when the field is left, saved meanwhile or not: said twice, typed once
+    if (e.type !== "input" && said.get(el) === value) return;
+    said.set(el, value);
+    touched.set(el, { key: touched.get(el)?.key ?? keyOf(el), value, stamp: ++stamps });
   };
-  page.addEventListener("focusin", onFocus, true);
   page.addEventListener("input", onType, true);
   page.addEventListener("change", onType, true);
 
@@ -113,7 +115,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       if (!mine) continue; // drawn meanwhile: what waits for it still waits
       const key = mine.key || words;
       // of radios, only the chosen one says something
-      if (el.type === "radio" ? !el.checked || shown.get(el) === el : now(el) === shown.get(el)) held.delete(key);
+      if (el.type === "radio" && !el.checked) held.delete(key);
       else held.set(key, { ...mine, key, value: now(el) });
     }
   }
@@ -124,7 +126,7 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       const mine = held.get(key);
       if (!mine) continue;
       if (!touched.has(el)) shown.set(el, showing(el));
-      if (put(el, mine.value)) touched.set(el, mine);
+      if (put(el, mine.value)) { touched.set(el, mine); said.set(el, mine.value); }
       // a drawing inside another one: the outer one may write these fields again
       if (drawing < 2) held.delete(key);
     }
@@ -179,6 +181,6 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     /** Everything given up: another record, another screen. What the screen still shows is no longer kept. */
     clear() { held.clear(); touched = new WeakMap(); },
     /** Listens no more. */
-    stop() { page.removeEventListener("focusin", onFocus, true); page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); },
+    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); },
   };
 }
