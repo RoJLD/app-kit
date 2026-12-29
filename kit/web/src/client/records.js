@@ -1047,24 +1047,32 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
       // Asked now, waited for only by the kept copy: the outbox takes the event before anything else can happen on the
       // page. A sign-out in the next task would otherwise leave it with no author, or with the next person's name.
       const session = reads.session();
-      const keep = async () => reads.change(path, (data) => withChange(data, { list, id, doc }), await session);
+      /** The record the copy held before this write. @type {{ doc: RecordDoc | null } | null} */
+      let before = null;
+      const inCopy = (/** @type {any} */ data) => /** @type {RecordDoc | null} */ (data?.lists?.[list]?.find((/** @type {RecordDoc} */ d) => d.id === id) ?? null);
+      const keep = async () => reads.change(path, (data) => {
+        before ??= { doc: inCopy(data) };
+        return withChange(data, { list, id, doc });
+      }, await session);
+      // (only over this write: a read, or another write, may have come since)
+      const putBack = async () => reads.change(path, (data) => (before && same(inCopy(data), doc) ? withChange(data, { list, id, doc: before.doc }) : data), await session);
       const event = await outbox.add({ list, record: id, doc });
       // The copy on the device holds it from now on, whoever sends it (this page, a later one, the status chip): the
       // server may stop before the next read, and the record of before would then be written over this one.
-      const keeping = keep();
+      void keep();
       try {
         // A flush already running left before this event: the next one takes it.
         for (let turn = 0; turn < 3; turn += 1) {
           const answer = (await outbox.flush()).sent.find((r) => r.id === event.id);
+          // From here on nothing is waited for: a later write of this record starts only once this one is over, and a
+          // sign-out that waited for the same flush would then go before it. The copy is changed in the order asked.
           if (answer?.status === "refused") {
-            await keeping;
-            await reads.get(path).catch(() => undefined);
+            void putBack();
             throw new RecordRefused(String(answer.why ?? "le serveur a refusé cet enregistrement"));
           }
           if (answer) {
             // Again: a read asked in between may have kept the lists without it.
-            await keeping;
-            await keep();
+            void keep();
             break;
           }
         }
