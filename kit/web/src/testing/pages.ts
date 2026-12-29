@@ -168,7 +168,7 @@ function written(path: string, apart: readonly string[]): boolean {
 // Read by the app's process before its own code: the test's end of its input closes when the test is gone, however it
 // went (a runner that kills its worker says nothing), and the app then ends with what it started and its folder.
 // It also notes which of the stores' names the app reads in process.env itself (a copy of the whole of it says nothing).
-const tether = (tmp: string, stores: readonly string[]) => `data:text/javascript,${encodeURIComponent(`import { appendFileSync, rmSync } from "node:fs"; import { Server } from "node:http"; import { syncBuiltinESMExports } from "node:module"; import { isMainThread } from "node:worker_threads";
+const tether = (tmp: string, stores: readonly string[]) => `data:text/javascript,${encodeURIComponent(`import { appendFileSync, rmSync } from "node:fs"; import { IncomingMessage, Server } from "node:http"; import { syncBuiltinESMExports } from "node:module"; import { isMainThread } from "node:worker_threads";
 const over = () => { try { rmSync(${JSON.stringify(tmp)}, { recursive: true, force: true }); } catch {} if (process.platform !== "win32") { try { process.kill(-process.pid, "SIGKILL"); } catch {} } process.exit(1); };
 // this process alone: what it starts (a worker, a fork) has another input, and inherits these arguments
 const i = process.execArgv.findIndex((a) => a.startsWith("data:text/javascript,") && a.includes("isMainThread")); if (i > 0) process.execArgv.splice(i - 1, 2);
@@ -185,9 +185,17 @@ if (isMainThread) {
   const emit = Server.prototype.emit; let ms = 0, n = 0;
   Server.prototype.emit = function (event, q, s, ...more) {
     if (event !== "request") return emit.call(this, event, q, s, ...more);
-    if (q.url.startsWith("/__hub-slow?")) { ms = Number(q.url.split("?")[1]); n = 0; s.end(); return true; }
+    if (q.url.startsWith("/__hub-slow?")) { ms = Number(q.url.split("?")[1]); n = 0; s.end("held back"); return true; }
     if (!ms || q.method === "GET" || q.method === "HEAD") return emit.call(this, event, q, s, ...more);
-    setTimeout(() => emit.call(this, event, q, s, ...more), n++ % 2 ? ms / 3 : ms); return true;
+    // read whole first: what was sent has been sent, though its page is closed before the app sees it
+    const wait = n++ % 2 ? ms / 3 : ms, body = [];
+    q.on("data", (d) => body.push(d)).on("error", () => {}).on("end", () => setTimeout(() => {
+      const kept = new IncomingMessage(q.socket);
+      for (const k of ["method", "url", "headers", "rawHeaders", "httpVersion", "httpVersionMajor", "httpVersionMinor"]) kept[k] = q[k];
+      kept.complete = true; for (const d of body) kept.push(d); kept.push(null);
+      emit.call(this, event, kept, s, ...more);
+    }, wait));
+    return true;
   };
   process.stdin.once("end", over).once("error", over).resume(); process.stdin.unref?.(); }`)}`;
 
@@ -285,7 +293,10 @@ async function startOnce(app: AppStart): Promise<Started> {
     if (!app.stateless && !places.some((p) => written(p, ["home", "brain", "hub"]))) throw new Error(`stopped before any click: the app wrote nothing where ${stores.join(", ")} sent it, so it may be on its owner's store`);
     const wrote = strayed();
     if (wrote.length) throw new Error(`stopped before any click: ${wrote.slice(0, 3).join(", ")} was written while the app started, so a store of its owner may be open`);
-    const slow = async (ms: number) => { await (await fetch(`${origin}/__hub-slow?${ms}`)).arrayBuffer(); };
+    const slow = async (ms: number) => {
+      const said = await (await fetch(`${origin}/__hub-slow?${ms}`)).text();
+      if (said !== "held back") throw new Error("this app's server cannot be slowed: it does not answer from node:http in the process its entry starts");
+    };
     return { origin, strayed, slow, unread: () => { const read = existsSync(join(tmp, "home", "read")) ? readFileSync(join(tmp, "home", "read"), "utf8").split("\n") : []; return stores.filter((k) => !read.includes(k)); }, stop };
   } catch (e) {
     await stop();
@@ -303,11 +314,11 @@ export function linesOf(row: PageRow, clicks = false): string[] {
     ...(t?.by_typing?.length ? [`${at}: changing another field empties ${t.by_typing.join(", ")}`] : []),
     ...(t?.partial ? [`${at}: ${t.partial}`] : []),
     ...(slow?.lost ?? []).map((l) => {
-      const what = l.fields.join(", "), gone = l.shown ? "goes from the page" : "is not saved";
-      if (l.order === "leaves") return `${at}: on a slow server, what is typed in ${what} ${gone} when the page is closed at once`;
-      return `${at}: on a slow server, what is typed in ${what} just ${l.order} a click on "${l.button}" ${gone}`;
+      const when = l.order === "typed" ? "" : l.order === "leaves" ? " when the page is closed at once" : ` just ${l.order} a click on "${l.button}"`;
+      const gone = l.shown ? "goes from the page" : "is not saved";
+      return `${at}: on a slow server, what is typed in ${l.fields.join(", ")}${when} ${gone}${l.once ? ", or so it seemed once: the same gestures could not be made again" : ""}`;
     }),
-    ...(slow && !slow.clicked && slow.untried?.length ? [`${at}: nothing was tried on a slow server: once its fields are filled, ${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked`] : []),
+    ...(slow && !slow.clicked && slow.untried?.length ? [`${at}: nothing was tried on a slow server: once its fields are filled, ${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or the page never stops sending`] : []),
     ...(slow?.partial ? [`${at}: ${slow.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
     ...(clicks ? row.dead.map((k) => `${at}: a click on ${k.kind} does nothing (${k.path})`) : []),

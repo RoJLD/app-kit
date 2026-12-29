@@ -10,7 +10,8 @@
 //
 // Work out what depends on the last answer inside run(), and read a field's value before it: by its turn, the page may have
 // been drawn again. A change that fails rejects its own run(), as the app's call does, and those behind it still go: an app
-// whose changes build on each other checks inside run() that the one before it was saved.
+// whose changes build on each other checks inside run() that the one before it was saved. One whose answer never comes holds
+// the others back: give the calls a time limit. And never wait for a run() inside another one: it waits for that one.
 //
 // Changes wait in the page alone, so one that is closed loses them. While any does, the browser asks before it closes the
 // page, or loads another in its place. A phone that ends the page in the background asks nothing: an app that must keep its
@@ -39,8 +40,9 @@ export function createSaves({ window: page = globalThis.window } = {}) {
     for (const tell of told) tell();
   }
 
-  /** @template T @param {Promise<T>} change @returns {Promise<T>} the same one */
-  function track(change) {
+  /** @template T @param {T | Promise<T>} sent @returns {Promise<T>} */
+  function track(sent) {
+    const change = Promise.resolve(sent);
     if (!count) page.addEventListener("beforeunload", ask);
     count += 1;
     change.then(over, over);

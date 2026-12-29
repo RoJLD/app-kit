@@ -453,7 +453,14 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         row.slow = await slowPass({ ev, rest, hit, sent, slow: hooks.slow, slowMs: opts.slowMs, scope: page.scope, resets: page.resets, leaves: opts.leaves, budgetMs: opts.typingMs,
           load: async () => { await load(); await mark(); }, 
           // the browser lets a page ask only once someone has touched it
-          leave: async () => { asked = false; await s("Runtime.evaluate", { expression: "1", userGesture: true }); await s("Page.navigate", { url: "about:blank" }); return asked; },
+          leave: async () => {
+            asked = false;
+            await s("Runtime.evaluate", { expression: "1", userGesture: true });
+            await s("Page.navigate", { url: "about:blank" });
+            // the answer comes before the page has gone, and a navigation asked meanwhile is never answered
+            for (const t0 = Date.now(); Date.now() - t0 < 5000 && !(await ev("location.href === 'about:blank'").catch(() => false));) await sleep(50);
+            return asked;
+          },
           here: async () => { const now = await where(); return now === "same" || now === "again"; }, onStart: (found) => { row.slow = found; hooks.started?.(row); } });
         return row;
       }

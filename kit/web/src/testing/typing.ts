@@ -142,7 +142,7 @@ export function fillAll(scope?: string, round = 0, gapMs = 50): string {
     typed.push({ ...place, type: e.tagName === 'SELECT' ? 'select' : e.type, was, v });
     for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true }));
     // No one changes two fields in the same instant: the page takes this one, up to its next frame, before the next.
-    await new Promise((r) => { setTimeout(r, ${gapMs}); requestAnimationFrame(() => setTimeout(r, 0)); });
+    await new Promise((r) => { setTimeout(r, ${gapMs}); if (${gapMs} <= 50) requestAnimationFrame(() => setTimeout(r, 0)); });
   }
   return typed.length;
 })()`;
@@ -171,10 +171,11 @@ export function readBack(scope?: string, typed?: readonly Filled[]): string {
 })()`;
 }
 
-/** In the page: the button of that action as unit 0, the fields not looked at. False when there is none. */
-export function pick(scope: string | undefined, action: string): string {
+/** In the page: the button of that action as unit 0, or the one in its place when its words have turned (« Water », « Dry »). False when there is none. */
+export function pick(scope: string | undefined, action: string, place: string): string {
   return `(() => {${REACH(scope)}
-  const e = reach(${JSON.stringify(BUTTONS)}).find((x) => actionOf(x) === ${JSON.stringify(action)});
+  const all = reach(${JSON.stringify(BUTTONS)}), gives = new RegExp(${JSON.stringify(GIVES_UP)}, 'i');
+  const e = all.find((x) => actionOf(x) === ${JSON.stringify(action)}) || all.find((x) => path(x) === ${JSON.stringify(place)} && !gives.test(words(x)));
   window.__hubClicks.units = [e];
   return !!e;
 })()`;

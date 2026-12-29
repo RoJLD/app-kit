@@ -256,11 +256,12 @@ export default workerEntry({
 
 ## A page on a slow server (0.61.0)
 
-`probeApp({ …, slow: true })` looks for what is typed and never saved because the server had not answered yet. For each distinct
-button it fills the fields and clicks at once, then clicks and fills the fields at once, on a server that takes half a second over a
-change (`slow: 1500` for another time). It loads the page again and looks for what was typed. Where something is missing, it plays the
-same gestures calmly on a server that answers at once: only what the calm gestures keep and the hurried ones lose, twice each, is a line.
-So the test says nothing of what the app saves by itself.
+`probeApp({ …, slow: true })` looks for what is typed and never saved because the server had not answered yet. It
+fills the fields one after the other, then, for each distinct button, fills them and clicks at once, and clicks and fills them at once, on
+a server that takes half a second over a change (`slow: 1500` for another time). It loads the page again and looks for what was typed.
+Where something is missing, it plays the same gestures calmly on a server that answers at once: only what the calm gestures keep and the
+hurried ones lose, three times each, is a line. So the test says nothing of what the app saves by itself. A loss whose gestures cannot be
+made again is a line that says so.
 
 - `on a slow server, what is typed in #pot just before a click on "Water" is not saved`: a change was worked out from what the page held
   before the last answer, or arrived before the one it follows. Make the page's changes wait for each other: `createSaves()`, below.
@@ -268,6 +269,7 @@ So the test says nothing of what the app saves by itself.
   (`client/typed`) forgets what was sent, and not what was typed since.
 - `leaves: true` also closes the page as soon as its fields are filled. `createSaves()` has the browser ask first.
 
+The server is slowed in the process that the app's entry starts, on `node:http`: one that answers from another process is refused.
 It takes ten seconds or more a button, several times that on a busy Windows machine: give it a test of its own, on the pages where
 several changes can follow one another. What the app keeps on the device alone is not seen, since each load is a first visit.
 
@@ -281,7 +283,8 @@ saves.run(() => api.patch(id, { shape: larger(plan) }));           // sent, and 
 
 `run(work)` answers what `work` answers, or rejects as it does; the changes behind it still go. While one waits, the browser asks before
 it closes the page. `track(promise)` counts a change sent some other way, `waiting()` says how many are not over, `idle()` resolves once
-none is. A phone that ends a page in the background asks nothing: what must outlive the page goes in the outbox or the records.
+none is. A change whose answer never comes holds the others back: give the calls a time limit. Never wait for a `run()` inside another
+one. A phone that ends a page in the background asks nothing: what must outlive the page goes in the outbox or the records.
 
 ## The records (`@hub/web-kit/client/records`, ADR-2026-12-25-kit-page-base)
 

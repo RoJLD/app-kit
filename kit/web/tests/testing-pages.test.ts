@@ -200,7 +200,7 @@ write({ name: "Fern", pot: "4", list: [] });
 createServer((q, s) => {
   if (q.method === "POST") { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { const { add, ...rest } = JSON.parse(b), v = { ...read(), ...rest }; if (add) v.list.push(add); write(v); s.end(JSON.stringify(v)); }); return; }
   if (q.url === "/record") { s.end(JSON.stringify(read())); return; }
-  s.writeHead(200, { "content-type": "text/html" }); s.end("PAGE");
+  s.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); s.end("PAGE");
 }).listen(Number(process.argv.at(-1)), "127.0.0.1");`;
 const FIELDS = `const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><input id="pot" type="number" aria-label="pot" value="' + v.pot + '"><button id="water">Water</button>'; };`;
 const slowly = (script: string, more: object = {}) => {
@@ -221,8 +221,7 @@ describe("its pages tried on a slow server", () => {
     // the whole record sent again, as the last answer gave it
     const [stale, queued] = await Promise.all([slowly(`${FIELDS} main.onchange = async (e) => { v = await post({ ...v, [e.target.id]: e.target.value }); draw(); };
 main.onclick = async (e) => { if (e.target.id === "water") { v = await post({ ...v, watered: 1 }); draw(); } };`), slowly(QUEUE)]);
-    expect(stale.filter((l) => /^\/: on a slow server, what is typed in #(name|pot|name, #pot) just (before|after) a click on "Water" is not saved$/.test(l))).toEqual(stale);
-    expect(stale.length).toBeGreaterThan(0);
+    expect(stale).toEqual(["/: on a slow server, what is typed in #pot is not saved", ...["before", "after"].map((w) => `/: on a slow server, what is typed in #name just ${w} a click on "Water" is not saved`)]);
     expect(queued).toEqual([]);
   }, 300_000);
 
@@ -238,8 +237,31 @@ main.onclick = async (e) => { if (e.target.id === "go") { const f = document.get
   live("closes the page at once when asked to: the changes still waiting are lost, unless the page asks first", async () => {
     const guard = "let busy = 0; window.addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });";
     const [silent, asks] = await Promise.all([slowly(QUEUE, { leaves: true }), slowly(`${guard} ${QUEUE.replace("turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); });", "busy++; turn = turn.then(async () => { v = await post({ ...v, ...change }); busy--; draw(); });")}`, { leaves: true })]);
-    expect(silent).toEqual(["/: on a slow server, what is typed in #pot is not saved when the page is closed at once"]);
+    expect(silent).toEqual(["/: on a slow server, what is typed in #pot when the page is closed at once is not saved"]);
     expect(asks).toEqual([]);
+  }, 300_000);
+
+  live("sees a loss that the page still shows, or whose button turns, and names none that the wait alone explains", async () => {
+    const own = (then: string) => `${FIELDS} ${then}`;
+    const [save, turns, late, sent] = await Promise.all([
+      // two whole records at once, the second one there first
+      slowly(own('main.onclick = (e) => { if (e.target.id === "water") for (const k of ["name", "pot"]) void post({ ...v, [k]: document.getElementById(k).value }); };')),
+      slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><button>' + (v.dry ? "Water" : "Dry") + "</button>"; };
+main.onchange = async (e) => { v = await post({ ...v, name: e.target.value }); draw(); }; main.onclick = async (e) => { if (e.target.closest("button")) { v = await post({ ...v, dry: !v.dry }); draw(); } };`),
+      // saved a while after the last letter, whatever the server
+      slowly(own("let t, p = {}; main.oninput = (e) => { p[e.target.id] = e.target.value; clearTimeout(t); t = setTimeout(() => { void post(p); p = {}; }, 1300); };")),
+      // already sent when the page is closed
+      slowly(own("main.onchange = (e) => { void post({ [e.target.id]: e.target.value }); };"), { leaves: true })]);
+    expect(save).toEqual(['/: on a slow server, what is typed in #pot just before a click on "Water" is not saved']);
+    expect(turns).toEqual([expect.stringMatching(/what is typed in #name just after a click on "(Dry|Water)" is not saved$/)]);
+    expect([late, sent]).toEqual([[], []]);
+  }, 300_000);
+
+  live("says so when the app answers from another process, that nothing slows", async () => {
+    const root = garden(), dir = join(root, "src", "node");
+    writeFileSync(join(dir, "real.ts"), readFileSync(join(dir, "server.ts"), "utf8"));
+    writeFileSync(join(dir, "server.ts"), `import { fork } from "node:child_process"; void process.env.GARDEN_DB; fork(new URL("./real.ts", import.meta.url), process.argv.slice(2));`);
+    expect(await probeApp({ root, env: ENV, slow: true })).toEqual([expect.stringContaining("this app's server cannot be slowed")]);
   }, 300_000);
 
   it("holds a loss for sure only when both hurried runs lose what both calm ones keep", () => {
