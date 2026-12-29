@@ -60,7 +60,7 @@ export interface AppProbe extends AppStart {
    * keeps it on the device. */
   leaves?: boolean;
   /** Each page is first loaded at a phone's width, and what makes it hard to use there is said (./phone.ts). true: as
-   * lines, so the test fails. By default: as a warning in the test's output. false: not read. */
+   * lines, so the test fails. By default: as a warning in the test's output, or not read with slow. false: not read. */
   phone?: boolean;
   /** How long the examples and the pages may take, once the app has started: 150 s by default. The test's own limit holds both. */
   totalMs?: number;
@@ -323,7 +323,7 @@ export function linesOf(row: PageRow, clicks = false): string[] {
       const gone = l.shown ? "goes from the page" : "is not saved";
       return `${at}: on a slow server, what is typed in ${some(l.fields)}${when} ${gone}${l.once ? ", or so it seemed once: the same gestures could not be made again" : ""}`;
     }),
-    ...(slow && (slow.still || (!slow.clicked && slow.untried?.length)) ? [`${at}: ${slow.clicked ? "its fields alone could not be tried" : "nothing was tried"} on a slow server: once they are filled, ${!slow.clicked && slow.untried?.length ? `${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or ` : ""}the page goes elsewhere or never stops sending`] : []),
+    ...(slow && (slow.still || (!slow.clicked && slow.untried?.length)) ? [`${at}: ${slow.clicked ? "its fields alone could not be tried" : "nothing was tried"} on a slow server: once its fields are filled, ${!slow.clicked && slow.untried?.length ? `${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or ` : ""}the page goes elsewhere or never stops sending`] : []),
     ...(slow?.partial ? [`${at}: ${slow.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
     ...(clicks ? row.dead.map((k) => `${at}: a click on ${k.kind} does nothing (${k.path})`) : []),

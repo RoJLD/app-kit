@@ -394,7 +394,9 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await sleep(opts.settleMs);
       }
       await ev("(() => { const c = window.__hubClicks; return new Promise((r) => { const t0 = Date.now(); const k = () => (Date.now() - c.last > 200 || Date.now() - t0 > 2000) ? r(true) : setTimeout(k, 50); k(); }); })()");
-      const found = await ev(findUnits(page.scope, INTERACTIVE));
+      let found = await ev(findUnits(page.scope, INTERACTIVE));
+      // drawn from an answer that a busy machine gives late
+      for (const t0 = Date.now(); found.error && Date.now() - t0 < 10_000;) { await sleep(100); found = await ev(findUnits(page.scope, INTERACTIVE)); }
       if (found.error) throw new Error(`${row.label}: ${found.error}`);
       return found.units;
     };

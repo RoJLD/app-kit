@@ -271,7 +271,7 @@ main.oninput = () => { location.href = "/elsewhere?" + Math.random(); };`)]);
     expect(closed).toContainEqual(expect.stringMatching(/^\/: (nothing was|its fields alone could not be) tried on a slow server: /));
     expect([reloads, clicked]).toEqual([[expect.stringMatching(/^\/: nothing was tried on a slow server: .* the page goes elsewhere/)], [expect.stringMatching(/^\/: nothing was tried on a slow server: .*"Water" cannot be clicked/)]]);
     expect(both).toEqual(['/b: on a slow server, what is typed in #add just after a click on "Water" is not saved']);
-    expect(gone).toEqual(["/: nothing was tried on a slow server: once they are filled, the page goes elsewhere or never stops sending"]);
+    expect(gone).toEqual(["/: nothing was tried on a slow server: once its fields are filled, the page goes elsewhere or never stops sending"]);
   }, 300_000);
 
   live("says so when the app answers from another process, that nothing slows", async () => {
@@ -427,6 +427,11 @@ f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("ma
     // held to this machine's own time without the save: a request thought unanswered costs ten seconds a button
     const without = await took("");
     expect(await took('await fetch("/plants", { method: "POST", body: "{}" });')).toBeLessThan(1.5 * without + 10_000);
+  }, 300_000);
+
+  live("waits for a page drawn from a late answer", async () => {
+    const page = `setTimeout(() => { document.querySelector("main").innerHTML = '<input id="note" aria-label="note"><button>Go</button>'; document.querySelector("button").onclick = () => { document.getElementById("note").value = ""; }; }, 1500);`;
+    expect(await probeApp({ root: answering(page), env: ENV })).toEqual(['/: a click on "Go" empties what was typed in #note']);
   }, 300_000);
 
   live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {
