@@ -300,6 +300,8 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   `hubui.undoKeys(records)` gives them Ctrl+Z and Ctrl+Maj+Z.
 - **Without modules** (0.43.0): `node kit/web/scripts/page-bundle.mjs <folder>` writes `records.global.js` for a one-file page,
   and `records.local.global.js`, the browser and memory alone, for one that must hold no call to a shared database.
+  An app serves the same bundles, `files.global.js` too, under `/kit/` (0.82.6): a page that became an app loads them there
+  and gets the kit's updates. `page-bundle.mjs --kit` writes them again after a change of their sources.
 - **`status()`**: `loading` (`slow` after 10 s), `saved`, `saving`, or `error`. A write that fails stays on the screen:
   offer `retry()` and `discard()`. `serverPlace` holds the page's offline writes in `server.outbox`: give it to the status
   chip (`hubui.status.mount({ outbox: server.outbox })`), which says how many wait and whether one was refused.
