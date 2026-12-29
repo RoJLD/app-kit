@@ -1,4 +1,4 @@
-// @hub/web-kit/hub/data: a hub's reads of documents that lie in a folder of this machine, no program run. A folder is
+// @hub/web-kit/hub/files: a hub's reads of documents that lie in a folder of this machine, no program run. A folder is
 // named by a setting (an environment variable that holds its whole path), and the same document may have several places:
 // the first one whose setting is there is the only one read, never a mix, and never the next one because a file is
 // missing: an old copy would pass for the real one. HUB_ROOT, the folder of the hub that started this app, is a setting

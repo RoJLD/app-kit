@@ -13,6 +13,7 @@ import { findBrowser, probeApp, type PageSpec } from "@hub/web-kit/testing/pages
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PAGES: (string | PageSpec)[] = ["/"]; // { url: "/", label: "card", scope: "#dlg", steps: [{ click: ".tile" }] }
 
-it.skipIf(!findBrowser())("a click never empties what is being typed", async () => {
-  expect(await probeApp({ root, entry: "tools/demo.ts", stateless: true, env: { [DEMO_READY]: "1" }, pages: PAGES, totalMs: 280_000 })).toEqual([]);
-}, 330_000);
+// phone: each page also fits a phone: nothing past the edge, no text squeezed, controls large enough for a finger.
+it.skipIf(!findBrowser())("a click never empties what is being typed, and each page fits a phone", async () => {
+  expect(await probeApp({ root, entry: "tools/demo.ts", stateless: true, env: { [DEMO_READY]: "1" }, pages: PAGES, phone: true, totalMs: 280_000 })).toEqual([]);
+}, 390_000);

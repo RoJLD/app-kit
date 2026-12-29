@@ -1,10 +1,10 @@
-// A hub's documents in a folder of the machine (hub/data): one place read and never a mix, nothing found said to be a
+// A hub's documents in a folder of the machine (hub/files): one place read and never a mix, nothing found said to be a
 // failure, no link followed, and no folder's path in what is said.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { dataFile, dataFiles, type DataPlace } from "../src/hub/data.ts";
+import { dataFile, dataFiles, type DataPlace } from "../src/hub/files.ts";
 import type { ReadFailure } from "../src/hub/reads.ts";
 import { tryLink } from "../src/testing.ts";
 
