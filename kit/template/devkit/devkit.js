@@ -113,11 +113,12 @@
   .hk-overflow{outline:3px dashed #d4009b!important;outline-offset:-1px!important}
   .hk-panel{position:fixed;right:16px;bottom:72px;z-index:2147483000;width:min(380px,calc(100vw - 32px));max-height:60vh;overflow:auto;background:#fff;color:#111;border:2px solid #111;border-radius:12px;padding:12px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.18)}
   html[data-float-bar^=t] .hk-bar{top:16px;bottom:auto}
-  html[data-float-bar$=l] .hk-bar{left:16px;right:auto}
+  html[data-float-bar$=l] .hk-bar{left:16px;right:auto;flex-direction:row-reverse}
   html[data-float-bar^=t] .hk-panel{top:72px;bottom:auto}
   html[data-float-bar$=l] .hk-panel{left:16px;right:auto}
   html[data-float-chip^=t] .ui-status{top:16px;bottom:auto}
   html[data-float-chip$=r] .ui-status{left:auto;right:16px}
+  html[data-float-chip$=l] .ui-status,html[data-float-chip$=l] .ui-status-panel{left:16px;right:auto}
   html[data-float-chip^=t] .ui-status-panel{top:54px;bottom:auto}
   html[data-float-chip$=r] .ui-status-panel{left:auto;right:16px}
   .hk-bar,.ui-status{touch-action:none;user-select:none;-webkit-user-select:none}
@@ -227,6 +228,7 @@
   else if (dark && dark.addEventListener) dark.addEventListener('change', () => { if (chosen() === 'auto') applyTheme(); });
   function setReview(on) {
     reviewing = on; bRev.setAttribute('aria-pressed', String(on));
+    if (on) placePanel.hidden = true;
     if (on && !logPanel.hidden) setBacklog(false);
     if (on) setLayout(false);
     panel.hidden = (!on && pins.length === 0) || !logPanel.hidden || !layPanel.hidden; draw();
@@ -236,7 +238,7 @@
   function setBacklog(on) {
     if (!on && logPanel.hidden) return;
     logPanel.hidden = !on; bLog.setAttribute('aria-pressed', String(on));
-    if (on) { if (reviewing) setReview(false); setLayout(false); panel.hidden = true; loadBacklog(false); }
+    if (on) { if (reviewing) setReview(false); setLayout(false); panel.hidden = placePanel.hidden = true; loadBacklog(false); }
     else { panel.hidden = (!reviewing && pins.length === 0) || !layPanel.hidden; draw(); }
   }
   async function readBacklog(refresh) {
@@ -370,10 +372,14 @@
   document.body.append(placePanel, placeSaid);
   for (const p of Object.keys(HOME)) { const c = store.get('place-' + p); if (CORNERS.includes(c)) place[p] = c; }
   if (place.bar === place.chip) Object.assign(place, HOME);
+  // A corner kept from another visit may move a page already drawn: the kit's doing, not a shift of the page's own.
+  if (Object.keys(HOME).some(p => place[p] !== HOME[p])) excuse();
   writePlace();
+  function excuse() { const span = [now(), Infinity]; scans.push(span); setTimeout(() => { span[1] = now(); if (scans.length > 20) scans.shift(); }, 300); }
   function writePlace() {
     for (const [p, key] of [['bar', 'floatBar'], ['chip', 'floatChip']]) {
-      if (place[p] === HOME[p]) delete html.dataset[key]; else html.dataset[key] = place[p];
+      // Right to left, base.css starts the chip at the right: its left corner is then written too.
+      if (place[p] === HOME[p] && !(p === 'chip' && html.dir === 'rtl')) delete html.dataset[key]; else html.dataset[key] = place[p];
     }
   }
   function pieceNode(p) { return p === 'bar' ? bar : document.querySelector(PIECES.chip); }
@@ -384,7 +390,7 @@
     const changed = Object.keys(HOME).some(p => next[p] !== place[p]);
     if (changed) {
       // The page's room moves with them, on purpose: not a shift of the page's own (ADR-064).
-      const span = [now(), Infinity]; scans.push(span); setTimeout(() => { span[1] = now(); if (scans.length > 20) scans.shift(); }, 300);
+      excuse();
       Object.assign(place, next);
       for (const p of Object.keys(HOME)) store.set('place-' + p, place[p] === HOME[p] ? '' : place[p]);
       writePlace();
@@ -403,7 +409,9 @@
   function movePiece(p, corner, from) {
     const to = corner === 'auto' ? HOME[p] : corner;
     if (!HOME[p] || !CORNERS.includes(to)) return false;
-    const other = p === 'bar' ? 'chip' : 'bar', next = { [p]: to, [other]: place[other] === to ? place[p] : place[other] };
+    // A piece that is not on this page gives its corner up for a bottom one: the top's room is kept for a chip that comes.
+    const other = p === 'bar' ? 'chip' : 'bar', left = pieceNode(other) ? place[p] : to === 'bl' ? 'br' : 'bl';
+    const next = { [p]: to, [other]: place[other] === to ? left : place[other] };
     if (setPlace(next, from)) placeSaid.textContent = WORDS[p] + ' : ' + WORDS[to];
     return true;
   }
@@ -450,6 +458,8 @@
   // the pointer is let go in; Escape, or a pointer the browser takes back, leaves it where it was.
   let drag = null, swallow = false;
   document.addEventListener('pointerdown', e => {
+    // Another finger while a piece is held: the first one keeps it.
+    if (drag && drag.moved) { if (e.pointerId !== drag.id) return; endDrag(e, false); }
     const p = e.button === 0 && e.isPrimary !== false ? pieceOf(e.target) : null;
     drag = p ? { p, node: pieceNode(p), id: e.pointerId, x: e.clientX, y: e.clientY, moved: false } : null;
   }, true);
@@ -678,7 +688,7 @@
   function setLayout(on) {
     if (!on && layPanel.hidden) return;
     layPanel.hidden = !on; bLay.setAttribute('aria-pressed', String(on));
-    if (on) { if (reviewing) setReview(false); setBacklog(false); panel.hidden = true; runLayout(); }
+    if (on) { if (reviewing) setReview(false); setBacklog(false); panel.hidden = placePanel.hidden = true; runLayout(); }
     else { unmark(); panel.hidden = !reviewing && pins.length === 0; draw(); }
   }
   async function runLayout(keep) {
@@ -765,7 +775,7 @@
     pins.push({ el: node, selector: sel, text: (node.innerText || node.getAttribute('aria-label') || '').trim().slice(0, 200), comment: '',
       shift: { value: rec.value, after_click_ms: rec.after_click_ms, click: rec.click, from: src ? src.from : null, to: src ? src.to : null } });
     pinnedShifts++;
-    if (logPanel.hidden && layPanel.hidden) panel.hidden = false;
+    if (logPanel.hidden && layPanel.hidden && placePanel.hidden) panel.hidden = false;
     draw();
     return true;
   }
@@ -854,7 +864,7 @@
   }
   function showA11y() {
     if (!logPanel.hidden) setBacklog(false);
-    setLayout(false);
+    setLayout(false); placePanel.hidden = true;
     panel.hidden = false; draw();
   }
   function a11yWhat(r) {

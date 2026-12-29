@@ -27,9 +27,10 @@
    under them. On html, since an app often sets its body's padding. --ui-float-room is the room (the bar's 44 px and
    its two margins), none while neither piece shows: an app whose page does not scroll sets it to 0px on :root
    and keeps the space in the box that scrolls. A piece moved to the top (data-float-chip and
-   data-float-bar, written by the devkit) takes its room there, --ui-float-room-top, and leaves the bottom's. */
+   data-float-bar, written by the devkit) takes its room there, --ui-float-room-top, and leaves the bottom's; the
+   chip's is kept before it is mounted, so that the page does not jump. */
 :where(html:has(.ui-status):not([data-float-chip^="t"]), html:has(.hk-bar:not([hidden])):not([data-float-bar^="t"])) { --ui-float-room: calc(44px + 2 * var(--ui-space-4)); }
-:where(html[data-float-chip^="t"]:has(.ui-status), html[data-float-bar^="t"]:has(.hk-bar:not([hidden]))) { --ui-float-room-top: calc(44px + 2 * var(--ui-space-4)); }
+:where(html[data-float-chip^="t"], html[data-float-bar^="t"]:has(.hk-bar:not([hidden]))) { --ui-float-room-top: calc(44px + 2 * var(--ui-space-4)); }
 :where(html) {
   padding-block: var(--ui-float-room-top, 0px) var(--ui-float-room, 0px);
   scroll-padding-block: var(--ui-float-room-top, 0px) var(--ui-float-room, 0px);
