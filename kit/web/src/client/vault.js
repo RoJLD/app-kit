@@ -202,11 +202,12 @@ export function createVault({ path = "/api/vault", window = globalThis, fetch = 
             window.document?.removeEventListener("visibilitychange", again);
           };
         },
-        async write({ list, id, doc }) {
+        async write({ list, id, doc, fields }) {
           writes += 1;
           try {
-            await ask("/records", { list, record: id, doc });
+            const { doc: stored } = await ask("/records", { list, record: id, doc, ...(fields ? { fields } : {}) });
             touched = Date.now();
+            return stored;
           } finally {
             writes += 1;
           }

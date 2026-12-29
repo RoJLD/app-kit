@@ -31,7 +31,9 @@ var HubRecords = (() => {
     isRecordId: () => isRecordId,
     localPlace: () => localPlace,
     memoryPlace: () => memoryPlace,
-    serverPlace: () => serverPlace
+    same: () => same,
+    serverPlace: () => serverPlace,
+    withFields: () => withFields
   });
 
   // outbox.js
@@ -589,6 +591,18 @@ var HubRecords = (() => {
     const keys = Object.keys(a);
     return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
   }
+  var changedFields = (before, doc) => [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(doc)])].filter((k) => Object.hasOwn(before, k) !== Object.hasOwn(doc, k) || !same(before[k], doc[k]));
+  function withFields(theirs, mine, fields) {
+    const out = new Map(Object.entries(theirs));
+    for (const k of fields) {
+      if (Object.hasOwn(mine, k)) out.set(k, mine[k]);
+      else out.delete(k);
+    }
+    return (
+      /** @type {T} */
+      Object.fromEntries(out)
+    );
+  }
   function createRecords({ lists, places = [], newId = () => crypto.randomUUID(), now = () => /* @__PURE__ */ new Date(), nameOf }) {
     for (const name of lists) if (!isListName(name) || name === NOW) throw new TypeError(`a list's name is lowercase letters, digits, « _ - », not ${JSON.stringify(name)}`);
     const there = new Map(lists.map((name) => [name, /* @__PURE__ */ new Map()]));
@@ -697,7 +711,7 @@ var HubRecords = (() => {
       if (going >= (to.atOnce ?? Infinity)) await new Promise((go) => line.push(() => go(void 0)));
       going += 1;
       try {
-        await to.write(change);
+        return await to.write(change);
       } finally {
         going -= 1;
         line.shift()?.();
@@ -710,13 +724,14 @@ var HubRecords = (() => {
       w.error = null;
       tell();
       const { change } = w;
-      if (!w.sent.length) w.before = listOf(change.list).get(change.id) ?? null;
+      if (!w.sent.length) w.before = w.base = listOf(change.list).get(change.id) ?? null;
       w.sent.push(change.doc);
       const asked = w.waiting.splice(0);
       try {
-        await toPlace(change);
+        const stored = await toPlace(w.base && change.doc ? { ...change, fields: changedFields(w.base, change.doc) } : change) ?? change.doc;
+        w.base = change.doc;
         if (!place?.echoes) {
-          if (change.doc) listOf(change.list).set(change.id, change.doc);
+          if (stored) listOf(change.list).set(change.id, freeze(stored));
           else listOf(change.list).delete(change.id);
         }
         asked.forEach((a) => a.resolve());
@@ -741,7 +756,7 @@ var HubRecords = (() => {
     }
     function queue(change) {
       const key = `${change.list}/${change.id}`;
-      const w = waiting.get(key) ?? { change, running: false, taken: false, error: null, before: null, sent: [], waiting: [] };
+      const w = waiting.get(key) ?? { change, running: false, taken: false, error: null, before: null, base: null, sent: [], waiting: [] };
       w.change = change;
       w.taken = false;
       waiting.set(key, w);
@@ -1265,30 +1280,20 @@ var HubRecords = (() => {
   };
   function serverPlace(name, { path = "/api/records", outbox = createOutbox({ send: jsonSender(path), store: indexedDbStore(`${name}-records`) }), reads = createReads({ store: indexedDbReads(`${name}-records-reads`) }), refreshMs = 6e4, window = globalThis, fetch = globalThis.fetch.bind(globalThis) } = {}) {
     let writes = 0;
-    const withChange = (data, { list, id, doc }) => {
-      const others = (data?.lists?.[list] ?? []).filter((d) => d.id !== id);
-      return { ...data, lists: { ...data?.lists, [list]: doc ? [...others, doc] : others } };
+    const withChange = (data, { list, id, doc, fields }) => {
+      const docs = data?.lists?.[list] ?? [];
+      const theirs = docs.find((d) => d.id === id);
+      const others = docs.filter((d) => d.id !== id);
+      return { ...data, lists: { ...data?.lists, [list]: doc ? [...others, theirs && fields ? withFields(theirs, doc, fields) : doc] : others } };
     };
     async function give(lists, data, events, sure) {
       const queued = await outbox.pending();
-      for (const list of lists) {
-        const docs = new Map((data?.lists?.[list] ?? []).map((d) => [d.id, d]));
-        for (const e of queued) {
-          if (e.list !== list) continue;
-          if (e.doc) docs.set(
-            e.record,
-            /** @type {RecordDoc} */
-            e.doc
-          );
-          else docs.delete(e.record);
-        }
-        events.list(
-          list,
-          /** @type {RecordDoc[]} */
-          [...docs.values()],
-          sure
-        );
-      }
+      const now = queued.reduce((d, e) => withChange(
+        d,
+        /** @type {Change} */
+        { list: e.list, id: e.record, doc: e.doc, fields: e.fields }
+      ), data);
+      for (const list of lists) events.list(list, now?.lists?.[list] ?? [], sure);
     }
     const place = {
       name: "server",
@@ -1335,7 +1340,7 @@ var HubRecords = (() => {
           window.document?.removeEventListener("visibilitychange", look);
         };
       },
-      async write({ list, id, doc }) {
+      async write({ list, id, doc, fields }) {
         writes += 1;
         const session = reads.session();
         let before = null;
@@ -1343,13 +1348,16 @@ var HubRecords = (() => {
           /** @type {RecordDoc | null} */
           data?.lists?.[list]?.find((d) => d.id === id) ?? null
         );
-        const keep = async () => reads.change(path, (data) => {
+        let kept = doc;
+        const keep = async (what) => reads.change(path, (data) => {
           before ??= { doc: inCopy(data) };
-          return withChange(data, { list, id, doc });
+          const next = withChange(data, what);
+          kept = inCopy(next);
+          return next;
         }, await session);
-        const putBack = async () => reads.change(path, (data) => before && same(inCopy(data), doc) ? withChange(data, { list, id, doc: before.doc }) : data, await session);
-        const event = await outbox.add({ list, record: id, doc });
-        void keep();
+        const putBack = async () => reads.change(path, (data) => before && same(inCopy(data), kept) ? withChange(data, { list, id, doc: before.doc }) : data, await session);
+        const event = await outbox.add({ list, record: id, doc, ...fields ? { fields } : {} });
+        void keep({ list, id, doc, fields });
         try {
           for (let turn = 0; turn < 3; turn += 1) {
             const answer = (await outbox.flush()).sent.find((r) => r.id === event.id);
@@ -1358,8 +1366,12 @@ var HubRecords = (() => {
               throw new RecordRefused(String(answer.why ?? "le serveur a refusé cet enregistrement"));
             }
             if (answer) {
-              void keep();
-              break;
+              const stored = (
+                /** @type {RecordDoc | undefined} */
+                answer.doc
+              );
+              void keep(stored ? { list, id, doc: stored } : { list, id, doc, fields });
+              return stored;
             }
           }
         } catch (error) {

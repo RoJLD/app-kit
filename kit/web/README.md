@@ -317,8 +317,12 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   sign-out was lost, or was sent as the next person when that store was slow.
 - **A write refused as it is made is taken back out of the kept copy** (0.56.2), even when the server stops just after; the
   server is then asked again.
-- **The last write that arrives wins, whole record.** Two people who change the same one at once: one is lost, and a write
-  made offline can cover a newer one. Keep small records, one per thing that changes.
+- **Two devices on one record, on the app's server and in the vault** (0.60.0): each write says which fields it
+  changed, and the server puts those over the record it has. Different fields are both kept, offline ones too; of the same
+  field, the last write that arrives wins. A list in a record is one field. A record removed on one device and changed on
+  the other comes back when the change arrives last. What the page compares is the record it had at the write: a form
+  left open must put its own changed fields over `records.get(list, id)`, not every field it was filled with.
+- **In an artifact and in the browser, the last write wins, whole record.** Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
   alone a record changed since, and says how many (`kept`).
 - **An app with a sign-in** gives `recordsRoutes` an `ownerOf(request)` (a person's id, a space's; `null` answers 401), and
