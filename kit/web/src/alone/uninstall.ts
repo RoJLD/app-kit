@@ -4,12 +4,14 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Exec } from "../ai/node.ts";
+import { withdraw } from "./access.ts";
 import { brainHome } from "./apart.ts";
 import { Refused, rootMark, type AloneConfig } from "./config.ts";
 import { copyStoreTo } from "./copies.ts";
 import { contentOfFile, differences } from "./dump.ts";
 import { eraseHere, leaveList, type Everywhere } from "./everywhere.ts";
 import { answering } from "./server.ts";
+import type { Tailscale } from "./tailscale.ts";
 
 /** What is under data/ and is no data: this copy's own marks, and what the kit makes again. */
 const MARKS = new Set(["alone.json", "bucket", "kit", "kit-replaced", "kit.json", "place", "pnpm-lock.before", "server.json", "server.log", "server.log.1", "update-asked.json", "update.json", "update.log"]);
@@ -189,6 +191,7 @@ export interface UninstallContext {
   stop: () => Promise<unknown>;
   /** Takes the folder off the hub it is linked to; null when there is none. */
   unlink: (() => Promise<void>) | null;
+  tailscale: Tailscale;
 }
 
 export async function uninstall(c: UninstallContext, now = new Date()): Promise<void> {
@@ -207,6 +210,9 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   for (const i of icons) say(`  the icon ${i}`);
   if (windows) say("  its line in Windows' list of apps");
   if (c.unlink) say("  its entry in the hub");
+  const carried = await c.tailscale.carried().catch(() => "nothing");
+  if (carried === "private") say("  its address on your private network, carried by Tailscale");
+  if (carried === "internet") say("  its address on your private network, if Tailscale carries it; NOT the Funnel that leads to it from the internet, to close by hand (tailscale serve status shows it)");
   if (!data) say("  no data");
   else if (c.erase) say(`  ITS DATA, for good: ${existsSync(cfg.store) ? "the store" : "no store"}, ${beside} files beside it${existsSync(cfg.copies) ? `, and the copies in ${cfg.copies}` : ""}`);
   else if (cfg.apart) say(`  its data stays in ${cfg.apart}: any version of the app opened here finds it again`);
@@ -233,6 +239,7 @@ export async function uninstall(c: UninstallContext, now = new Date()): Promise<
   } catch (e) {
     throw new Error(`the folder is in use (a terminal, an editor, a window open there?): close it and start again.${kept ? ` The data is also in ${kept}` : ""} (${(e as Error).message})`, { cause: e });
   }
+  await withdraw(c.tailscale, say);
   for (const i of icons) rmSync(i, { force: true });
   for (const f of folders) if (!readdirSync(f).length) rmdirSync(f);
   if (windows) await exec("reg.exe", ["delete", entryKey(cfg), "/f"], {});

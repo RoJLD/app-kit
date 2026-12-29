@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACCOUNTS_MIGRATION } from "../src/accounts/index.ts";
 import { execFile, type Exec } from "../src/ai/node.ts";
+import { doorPort } from "../src/alone/certificate.ts";
 import { readConfig } from "../src/alone/config.ts";
 import { copiesOf } from "../src/alone/copies.ts";
 import { contentOfFile, differences, dumpStore, STATEMENT_MAX, storeFromSql } from "../src/alone/dump.ts";
@@ -30,7 +31,7 @@ if (db.prepare("SELECT 1 FROM notes WHERE text = 'poison'").get()) process.exit(
 createServer((q, r) => r.end(JSON.stringify({ ok: true, app: "garden" }))).listen(Number(process.argv.at(-1)), "127.0.0.1");
 `;
 
-let work: string, root: string, port: number, lines: string[], shown: string[], calls: string[], fail: string | null;
+let work: string, root: string, port: number, lines: string[], shown: string[], calls: string[], fail: string | null, served: string | null;
 const bases = () => join(work, "cloudflare");
 const run = (...argv: string[]) => runAlone(root, [...argv, "--port", String(port)], { exec, say: (l) => lines.push(l), show: (u) => shown.push(u), waitMs: 8000, addressWaitMs: 0 });
 const says = () => lines.join("\n");
@@ -50,6 +51,10 @@ const add = (text: string, file = cfg().store) => sql(file, `INSERT INTO notes (
 
 /** wrangler, over a folder of SQLite files: one a database, `serving` the one the published app reads. */
 const exec: Exec = async (command, args, o) => {
+  if (command === "tailscale" && served !== null) {
+    if (args.at(-1) === "off") served = "{}";
+    return { code: 0, out: served, err: "" };
+  }
   if (!args.includes("dlx")) return execFile(command, args, o);
   const a = args.slice(args.indexOf("dlx") + 2);
   calls.push(a.join(" "));
@@ -74,7 +79,7 @@ beforeEach(async () => {
   work = mkdtempSync(join(tmpdir(), "place-"));
   process.env.BRAIN_HOME = join(work, "brain-home"); // where the copies go
   root = join(work, "garden");
-  [lines, shown, calls, fail] = [[], [], [], null];
+  [lines, shown, calls, fail, served] = [[], [], [], null, null];
   port = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => ok(p)); }); });
   mkdirSync(bases(), { recursive: true });
   for (const d of ["dist", "data", "migrations", "src", "web", "tools", "vendor/hub-web-kit/src/client"]) mkdirSync(join(root, d), { recursive: true });
@@ -431,6 +436,7 @@ describe("a server", () => {
     const script = readFileSync(join(folder, "install.sh"), "utf8");
     expect(script).toContain(`APP='garden'\nORIGIN='${AT}'\nSTORE='app.db'\n`);
     expect(script).not.toMatch(/\r|undefined|\[object/);
+    expect(script).toContain('*:/snap/*|*/bin/snap) FROM="snap\'s"');
     // The folders of an app installed by an earlier version: its code is replaced there, its data found there.
     expect(script).toContain(`CODE=/opt/${HUB_FOLDER}/$APP\nDATA=/var/lib/${HUB_FOLDER}/$APP\n`);
     expect(script).toContain(`install -d -m 755 /opt/${HUB_FOLDER} /var/lib/${HUB_FOLDER}\n`);
@@ -467,6 +473,14 @@ describe("a server", () => {
 });
 
 describe("the network", () => {
+  it("gives back the address Tailscale carried here when the app leaves, not before", async () => {
+    const here = (served = JSON.stringify({ TCP: { [port]: { TCPForward: `127.0.0.1:${doorPort(port)}`, ProxyProtocol: 1 } } }));
+    await run("place", "server", "--at", AT, "--name", "Alice");
+    expect(served).toBe(here);
+    expect(await run("place", "server", "--at", AT, "--name", "Alice", "--apply")).toBe(0);
+    expect(served).toBe("{}");
+  });
+
   it("opens the app where it is", async () => {
     expect(await run("place", "network", "--at", AT, "--name", "Alice", "--apply")).toBe(0);
     expect(opening(cfg().store)).toBe(`private ${AT}`);

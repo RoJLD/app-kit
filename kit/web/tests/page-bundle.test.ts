@@ -1,8 +1,9 @@
 // The records as one classic script (scripts/page-bundle.mjs): they run without modules, and the one for a page that keeps
 // its data in this browser alone holds no call to an artifact's database.
+import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { expect, it, vi } from "vitest";
-import { bundle, localDevkit } from "../scripts/page-bundle.mjs";
+import { bundle, BUNDLES, localDevkit } from "../scripts/page-bundle.mjs";
 
 // Real files, SQLite and esbuild: a loaded Windows PC took more than the five seconds of a test.
 vi.setConfig({ testTimeout: 30_000 });
@@ -20,6 +21,13 @@ for (const [file, places] of [["records.global.js", ["artifactPlace", "localPlac
     expect(/\buse\(|claude|onSnapshot|fetch\(/.test(text)).toBe(file === "records.global.js");
   });
 }
+
+it("the bundles an app serves are what their sources give: node scripts/page-bundle.mjs --kit writes them again", async () => {
+  for (const file of Object.keys(BUNDLES) as (keyof typeof BUNDLES)[]) {
+    const served = readFileSync(new URL(`../src/client/${file}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    expect(served === (await bundle(file, { served: true })), `${file} is out of date`).toBe(true);
+  }
+});
 
 it("files.global.js gives an artifact its files", async () => {
   const page: any = vm.createContext({ setTimeout, clearTimeout });

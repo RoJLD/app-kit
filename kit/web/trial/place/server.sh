@@ -33,6 +33,15 @@ same() {
   "$NODE" "$ASK" $BASE "$WORK/answers.json" --origin $ORIGIN --key "$KEY" "$@"
 }
 
+echo "== a Node the service could not start: snap's, one in a person's folder"
+mkdir "$WORK/bin"; cp "$(readlink -f "$NODE")" "$WORK/bin/snap"; ln -s "$WORK/bin/snap" "$WORK/node"
+MINE=$(mktemp -d /root/trial-node.XXXXXX); cp "$WORK/bin/snap" "$MINE/node"
+for n in "$WORK/node" "$MINE/node"; do
+  code=0; NODE=$n sh install.sh > "$WORK/said" 2>&1 || code=$?
+  cat "$WORK/said"
+  [ $code = 2 ] && grep -q "could not start it" "$WORK/said" || { rm -rf "$MINE"; echo "$n was taken" >&2; exit 1; }
+done
+rm -rf "$MINE"
 echo "== the plan, then the installation"
 sh install.sh
 [ ! -e /opt/$HUB/$APP ] || { echo "the plan installed something" >&2; exit 1; }

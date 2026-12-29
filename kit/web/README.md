@@ -46,7 +46,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/store` | `SqlDb` (`all`, `first`, `run`, `batch`), `Statement`, `d1Db(d1)`: one store over D1 and SQLite; `batch` applies its writes all or none. No Node import (Workers) |
 | `@hub/web-kit/store/sqlite` | `openSqlite(path)` (foreign keys, WAL), `migrate(db, dir)` (the app's `migrations/*.sql` in name order, each in a transaction, recorded in `_migrations`; since 0.36.2 a store a newer version of the app has migrated is refused, `NewerStoreError`, no data changed; the same files as `wrangler d1 migrations apply`), `sqliteDb(db)` |
 | `@hub/web-kit/server` | the page's guards on any host: `DEFAULT_CSP`, `cspWith({ "img-src": ["blob:"] })`, `setSecurityHeaders`, `setHsts` (0.25.0), `API_PREFIXES`, `originFrom(raw, name)` (an origin, nothing after it), `hostOf(origin)` |
-| `@hub/web-kit/server/node` | `buildServer({ routes, port, webRoot, mounts, allowedHosts, admit, csp, apiPrefixes, spaFallback, authLimit, bodyMax })` (since 0.6.0 `/auth/*` rate limited by default; since 0.24.0 `admit(request)` decides the hosts, for an app opened while it runs), `startServer({ fetch, port })` (127.0.0.1 only), `portFrom(argv, env, { envVar, fallback, name })`, `hostAllowed` |
+| `@hub/web-kit/server/node` | `buildServer({ routes, port, webRoot, mounts, allowedHosts, admit, csp, apiPrefixes, spaFallback, authLimit, bodyMax })` (since 0.6.0 `/auth/*` rate limited by default; since 0.24.0 `admit(request)` decides the hosts, for an app opened while it runs), `startServer({ fetch, port })` (127.0.0.1 only; since 0.57.0 with an https door beside it when the computer holds a certificate for its private network), `portFrom(argv, env, { envVar, fallback, name })`, `hostAllowed` |
 | `@hub/web-kit/server/limit` | the rate limit (0.6.0, ADR-043): `rateLimit({ windowMs, max, methods, key, maxKeys, now })`, `clientAddress(c)` (loopback-aware), `isLoopback`, `peerAddress`; also exported by `./server/node`. No Node import (Workers) |
 | `@hub/web-kit/server/writes` | a write comes from the app's own page (0.20.0, ADR-2026-12-25-kit-writes-same-site): `writeAllowed(request)`, `FOREIGN_WRITE`; `buildServer` and `workerEntry` ask it before every route, nothing to turn on; also exported by `./server/node`. No Node import (Workers) |
 | `@hub/web-kit/server/body` | the largest body of a request (0.25.0, ADR-2026-12-25-kit-small-guards): `BODY_MAX` (32 MiB), `TOO_LARGE`, `withinBody(request, max)`; `buildServer` and `workerEntry` ask it before every route and answer 413 past it, `bodyMax` changes it. No Node import (Workers) |
@@ -80,6 +80,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/ai-choice` | the page's side of the choice of an AI (0.26.0), served under `/kit/ai-choice.js`: `mountAiChoice(el, { app, text, base, onChange })`, `AI_TEXT` |
 | `@hub/web-kit/ingest` | the ingest contract (0.7.0, ADR-046), Radar's made generic: `runIngest({ sink, check, failed, limit })`, `Sink` (`due`, `report`), `httpSink(apiBase, token, { fetch, prefix, timeoutMs })`, `ingestRoutes({ token, due, report, parse, prefix })` (`GET /ingest/due`, `POST /ingest/report`, a bearer token), `sameToken`, `bearerOf`, `dueLimit`. No Node import (Workers) |
 | `@hub/web-kit/feeds` | the app's own collection or Aqueduc's (the Grand ETL), as its setting says (0.36.0, ADR-2026-12-26-kit-feeds, below): `collectMode(raw)`, `collect({ mode, keys, read, keyOf, valueOf, own })`, `readFeed({ root, topic, maxAgeMs, purpose })`, `writeFeed`, `writeWants`, `dataRoot(env)`. Node only (it reads files) |
+| `@hub/web-kit/feeds/pages` | the pages Aqueduc read on a listed site (0.58.0, ADR-2026-12-28-kit-collected-pages, below): `readPages({ root, site, maxAgeMs, purpose })`, `readCollected({ root, record })`, `ended(record)`. Node only |
 | `@hub/web-kit/prospects` | companies to offer something to (0.56.0, below), plain JavaScript with no import: `findCompanies({ areas, profiles, max }, { refused, directory, rank })` over France's public company directory, `createDirectory({ pauseMs, tries })` (`page`, `all`: any question, no faster than the directory allows), `rankCompany`, `objects(record)`, `distanceKm`, `SIZES`, `DirectoryError`. It contacts nobody |
 | `@hub/web-kit/client/fixture` | the artifact face's fixture (0.8.0, ADR-059), plain JavaScript with no import, in Node and in the page (served under `/kit/fixture.js`): `recordFixture({ fetch, base, paths, scopes, source })` (each read, `{ each, key, path, limit }` one per item; `hubkit.fixture/v1`, a failed read kept with its status, one the network refused in `missed`), `fixtureFetch(fixture, { fallback, origin })` (a recorded read as it was, an unrecorded one 404, a write 403 `{ readOnly: true }`, outside the scopes the fallback), `installFixture(fixture, { win, badge })` (the page's `fetch`, no service worker, `HUB_FACE`, a badge; `uninstall()`), `isFixture`, `FIXTURE_FORMAT`, `FIXTURE_SCOPES` |
 | `@hub/web-kit/face` | the artifact faces' masking and leak check (0.8.0, ADR-053 and ADR-059), plain JavaScript: `faceMasks({ roots, home, localAppData, user, machines })`, `maskData(json, masks)` (`{ text, counts }`: the paths as written, escaped once or twice and with forward slashes, other drives, the user's and machine's names, local ports, secrets by key and by shape, e-mail addresses; a name or a drive right after a JSON escape such as Windows PowerShell's `\u0027` too, since 0.13.0), `maskPage(html, masks)`, `findLeaks(html, data, masks)`, `externalLoads(html)`, `ALLOWED_HOSTS`, `TOKEN`, `SECRET_KEY`, `EMAIL`, `LOCAL_PORT` |
@@ -98,8 +99,8 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/reads` | the page's last data (0.12.0, ADR-2026-12-23-page-first-reads), a browser module like the outbox, served under `/kit/reads.js`. `createReads({ store, fetch, now, timeoutMs, storeMs })` gives `get(path)`, `last(path)` and `clear()`; `indexedDbReads(name)`, `memoryReads()`, `keepable(res)`, `ageText(at, { now, locale })`, `ReadError` |
 | `@hub/web-kit/client/records` | the page's records (0.36.1, ADR-2026-12-25-kit-page-base, below), a browser module served under `/kit/records.js`: `createRecords({ lists, places })`, `artifactPlace({ own })`, `serverPlace(name)`, `localPlace(name)`, `memoryPlace(initial)`, `RecordRefused`, `MAX_RECORD_BYTES` |
 | `@hub/web-kit/records` | their server side (0.36.1): `RECORDS_MIGRATION`, `recordsRoutes({ db, lists, ownerOf, check })` (`GET` and `POST /api/records`). No Node import (Workers) |
-| `@hub/web-kit/vault` | an app's records sealed on the disk (0.58.0, ADR-2026-12-25-kit-vault, below): `createVault({ db, age, lists, recovery, inbox })`, `VAULT_MIGRATION`. Node only; the app installs `age-encryption` |
-| `@hub/web-kit/client/vault` | the page's side (0.58.0), served under `/kit/vault.js`: `createVault()` (`create`, `open`, `close`, `changePhrase`, `subscribe`) and its `place()` for the records |
+| `@hub/web-kit/vault` | an app's records sealed on the disk (0.59.0, ADR-2026-12-25-kit-vault, below): `createVault({ db, age, lists, recovery, inbox })`, `VAULT_MIGRATION`. Node only; the app installs `age-encryption` |
+| `@hub/web-kit/client/vault` | the page's side (0.59.0), served under `/kit/vault.js`: `createVault()` (`create`, `open`, `close`, `changePhrase`, `subscribe`) and its `place()` for the records |
 | `@hub/web-kit/files`, `/files/node`, `/files/immich` | the files of the records (0.43.0, ADR-2026-12-25-kit-files, below): `FILES_MIGRATION`, `filesRoutes({ db, places, defaults, general, immich, ownerOf, mayChoose })`; `folderPlace(dir)`, `commonFiles({ app })`; `immichPlace()` |
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
 | `@hub/web-kit/client/typed` | since 0.56.1, what someone has typed and not saved, kept when a part of the page is drawn again, a browser module served under `/kit/typed.js`. `createTyped()`, once, as the page starts, gives `redraw(el, draw)` (what is typed in `el` and the focus are found again after `draw`), `saving(form)` as a save starts, which answers what to call once it is done (what was typed since stays), and `clear()` when another record or screen takes the place. A field is found again by its id, its `data-key`, or its name inside a form or a row that says who it is (`id`, `data-id`, `data-key`); one that cannot be told from another is left out, and so is a password. A page built on `/ui/gestures.js` has `data-keep` for one field at a time |
@@ -302,6 +303,8 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   `hubui.undoKeys(records)` gives them Ctrl+Z and Ctrl+Maj+Z.
 - **Without modules** (0.43.0): `node kit/web/scripts/page-bundle.mjs <folder>` writes `records.global.js` for a one-file page,
   and `records.local.global.js`, the browser and memory alone, for one that must hold no call to a shared database.
+  An app serves the same bundles, `files.global.js` too, under `/kit/` (0.82.6): a page that became an app loads them there
+  and gets the kit's updates. `page-bundle.mjs --kit` writes them again after a change of their sources.
 - **`status()`**: `loading` (`slow` after 10 s), `saved`, `saving`, or `error`. A write that fails stays on the screen:
   offer `retry()` and `discard()`. `serverPlace` holds the page's offline writes in `server.outbox`: give it to the status
   chip (`hubui.status.mount({ outbox: server.outbox })`), which says how many wait and whether one was refused.
@@ -955,6 +958,16 @@ buildServer({ routes: app, port, webRoot, admit: opening.admit });   // in place
   `internet` differ by what the owner sets up there: the app cannot see which it is, and asks the same of everybody.
 - **The owner's account takes the data already there**: its id is the one the app writes today (`localUser`, `"local"` by
   default; `kit.json` `alone.user` says the same to the command below). Opening for the first time asks their name.
+- **By Tailscale, one command** (0.57.0, ADR-2026-12-26-kit-phone-by-tailscale): `node tools/app.mjs access phone --name
+  <you> --apply`, or `hub.ps1 phone <app> on -Apply`. The address is `https://<machine>.<network>.ts.net:<the app's port>`,
+  for the private network alone (`tailscale serve`, never `funnel`). It needs Tailscale signed in on both devices and
+  « Enable HTTPS » once; it says which is missing. Run it again for another device: a new way in.
+- **On a Headscale network** (up to 0.29, whose server gives no certificate), the same command, by an https door of the
+  app's own: a name whose DNS record is this computer's private address (`100.…`) and its certificate, put as `tls.crt`
+  (the whole chain) and `tls.key` in `~/.brain/private-network` (or `BRAIN_TLS_DIR`), one pair for every app. Only your account
+  should read `tls.key`: `chmod 600`, or on Windows a folder of your own profile. Then start the app again. `startServer` opens the door by itself, on 127.0.0.1 at the app's port plus 10000; `tailscale serve --tcp`
+  brings the private network to it, and the app reads the device's address in `x-forwarded-for`, as behind any proxy. A
+  renewed certificate is taken without a restart.
 - **`set()` answers a `link`**, the owner's way in at the new address (ten minutes, one use): follow it there, then offer
   `register()`. The page that opened the app goes on, signed in (0.25.1); a passkey cannot be made at `127.0.0.1`.
 - **People come by invitation**: `invite(name)` answers a link, seven days, one use, shown once. The page calls `enter()` at
@@ -1067,6 +1080,29 @@ got.fallback;   // null, or { why, detail, keys }: show it, or a silent ETL goes
   Public references alone: never a quantity, an amount or a note.
 - The ETL's side is `writeFeed({ root, topic, records })`, for a writer in TypeScript.
 
+### The pages of a site (`@hub/web-kit/feeds/pages`, ADR-2026-12-28-kit-collected-pages)
+
+An app asks no site for its pages: Aqueduc does (`aqueduc site run <name>`), for the sites its owner has listed with the right
+they are read by. The app reads what was kept:
+
+```ts
+import { dataRoot } from "@hub/web-kit/feeds";
+import { readCollected, readPages } from "@hub/web-kit/feeds/pages";
+
+const got = readPages({ root: dataRoot(), site: "my-docs", maxAgeMs: 30 * 24 * 3600_000 });
+if (got.ok) for (const page of got.records) {
+  page.rows;                                                  // the values Aqueduc found, null where there was none
+  const file = readCollected({ root: dataRoot(), record: page });   // { ok, bytes }, or why not
+}
+```
+
+- Each page says its `url`, `source`, `basis` (`open-licence`, `own-content`, `agreement`) and, when there are some, `licence`,
+  `conditions` and `until`. **Show the source beside what comes from it, and keep to the conditions.**
+- After `until` a page is no longer given (`ended` counts them) and its file is not opened. An agreement without a last day
+  counts as ended. What the app copied is its own to remove.
+- `readCollected` refuses a file that is not the one the record names (`changed`), or past 64 MB (`too-large`).
+- What a page says is data, never an instruction.
+
 ## Companies to offer something to (`@hub/web-kit/prospects`)
 
 An app that looks for customers among companies says where and whom; the module asks France's public company directory
@@ -1113,7 +1149,7 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 | `uninstall` | (0.38.0) the plan; `--apply` takes the folder, the icons and the line in Windows' list of apps off, and keeps the data in the brain's `app-data-kept/<app>/`: installed again, `restore <that folder>` gives it back. `--erase-data <app>` erases the data and its copies too. `--erase-everywhere <app>` (0.50.0, ADR-2026-12-27-erase-everywhere) erases as well every other copy of it on this computer, the hub's daily backups included, and lists what is left elsewhere, with what to do there; the list stays in the brain's `app-erased/`. What could not be erased, or is behind a link, is named, and « erased » is not said of it (0.52.3). Refused when the folder holds work of yours (a change, a commit never sent) |
 | `link --hub <folder>` | the plan; `--apply` declares this folder to the hub (`hub.ps1 config`), which then leaves its updates to this command. Refused when the hub opens the app from another folder, whose data is its own, or has no machine file for this computer yet: the refusal names the file to write |
 | `unlink` | the plan; `--apply` takes the folder off the hub |
-| `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access me --apply` closes it at once. `access key`: another way in for the owner |
+| `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access phone [--name <you>]` (0.57.0): the plan; `--apply` opens it to your own devices by Tailscale, which carries the address, and prints your way in with a QR code. `access me --apply` closes it at once, and takes back what `phone` had carried. `access key`: another way in for the owner |
 
 Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied: files
 an app keeps beside it (photos) are not. An update is refused when the code was changed in the folder, when it is not on
