@@ -47,6 +47,8 @@ export function phoneFaults(scope?: string): string {
       const px = Math.round(Math.max(r.right - wide, -r.left));
       if (px > 1 && r.left < wide && r.right > 0 && !past.some((p) => p.contains(e))) {
         const by = held(e);
+        // A halo behind the page: no word, no finger. Where it widens the page, that is said above.
+        if (getComputedStyle(e).pointerEvents === 'none' && !(e.textContent || '').trim() && !e.querySelector(CONTROL)) continue;
         if (by === null || (by === 'cuts' && e.matches(CONTROL))) { past.push(e); out.push(said(e) + ' goes ' + px + ' px past the edge'); }
       }
     }

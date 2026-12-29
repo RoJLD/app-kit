@@ -36,6 +36,12 @@ describe("a page on a phone", () => {
 <aside style="position:fixed;left:100%;top:0;width:300px">A drawer, closed</aside></main>`)).toEqual([]);
   }, 300_000);
 
+  live("leaves alone a halo past the edge, and not a text there that no finger reaches either", async () => {
+    const fixed = (words: string) => `<p>Garden</p><div class="halo" style="position:fixed;right:-200px;top:0;width:500px;height:300px;pointer-events:none">${words}</div>`;
+    expect(await read(fixed(""))).toEqual([]);
+    expect(await read(fixed("Saved"))).toEqual(["/, at 390 px: div.halo « Saved » goes 200 px past the edge"]);
+  }, 300_000);
+
   live("names a sentence squeezed beside a side bar, what goes past the edge, and what is small for a finger", async () => {
     const lines = await read(`<div style="display:flex"><nav style="flex:none;width:290px"><a href="#a" style="display:block;padding:14px">Home</a></nav><p id="text" style="width:90px;flex:none">${LONG}</p></div>
 <div class="map" style="width:500px;height:20px"><i style="display:block;width:500px">map</i></div>
