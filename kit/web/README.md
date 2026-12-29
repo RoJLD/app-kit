@@ -84,6 +84,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/ingest` | the ingest contract (0.7.0, ADR-046), Radar's made generic: `runIngest({ sink, check, failed, limit })`, `Sink` (`due`, `report`), `httpSink(apiBase, token, { fetch, prefix, timeoutMs })`, `ingestRoutes({ token, due, report, parse, prefix })` (`GET /ingest/due`, `POST /ingest/report`, a bearer token), `sameToken`, `bearerOf`, `dueLimit`. No Node import (Workers) |
 | `@hub/web-kit/feeds` | the app's own collection or Aqueduc's (the Grand ETL), as its setting says (0.36.0, ADR-2026-12-26-kit-feeds, below): `collectMode(raw)`, `collect({ mode, keys, read, keyOf, valueOf, own })`, `readFeed({ root, topic, maxAgeMs, purpose })`, `writeFeed`, `writeWants`, `dataRoot(env)`. Node only (it reads files) |
 | `@hub/web-kit/feeds/pages` | the pages Aqueduc read on a listed site (0.58.0, ADR-2026-12-28-kit-collected-pages, below): `readPages({ root, site, maxAgeMs, purpose })`, `readCollected({ root, record })`, `ended(record)`. Node only |
+| `@hub/web-kit/feeds/vehicles` | the characteristics of a model of vehicle, from open sources through Aqueduc (0.64.0, ADR-2026-12-28-kit-vehicle-sheets, below): `vehicleRef({ kind, make, model, year, powerKw })`, `readVehicles({ root, maxAgeMs, variant })`, `agreed(values)`. Node only |
 | `@hub/web-kit/prospects` | companies to offer something to (0.56.0, below), plain JavaScript with no import: `findCompanies({ areas, profiles, max }, { refused, directory, rank })` over France's public company directory, `createDirectory({ pauseMs, tries })` (`page`, `all`: any question, no faster than the directory allows), `rankCompany`, `objects(record)`, `distanceKm`, `SIZES`, `DirectoryError`. It contacts nobody |
 | `@hub/web-kit/client/fixture` | the artifact face's fixture (0.8.0, ADR-059), plain JavaScript with no import, in Node and in the page (served under `/kit/fixture.js`): `recordFixture({ fetch, base, paths, scopes, source })` (each read, `{ each, key, path, limit }` one per item; `hubkit.fixture/v1`, a failed read kept with its status, one the network refused in `missed`), `fixtureFetch(fixture, { fallback, origin })` (a recorded read as it was, an unrecorded one 404, a write 403 `{ readOnly: true }`, outside the scopes the fallback), `installFixture(fixture, { win, badge })` (the page's `fetch`, no service worker, `HUB_FACE`, a badge; `uninstall()`), `isFixture`, `FIXTURE_FORMAT`, `FIXTURE_SCOPES` |
 | `@hub/web-kit/face` | the artifact faces' masking and leak check (0.8.0, ADR-053 and ADR-059), plain JavaScript: `faceMasks({ roots, home, localAppData, user, machines })`, `maskData(json, masks)` (`{ text, counts }`: the paths as written, escaped once or twice and with forward slashes, other drives, the user's and machine's names, local ports, secrets by key and by shape, e-mail addresses; a name or a drive right after a JSON escape such as Windows PowerShell's `\u0027` too, since 0.13.0), `maskPage(html, masks)`, `findLeaks(html, data, masks)`, `externalLoads(html)`, `ALLOWED_HOSTS`, `TOKEN`, `SECRET_KEY`, `EMAIL`, `LOCAL_PORT` |
@@ -320,7 +321,7 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   sign-out was lost, or was sent as the next person when that store was slow.
 - **A write refused as it is made is taken back out of the kept copy** (0.56.2), even when the server stops just after; the
   server is then asked again.
-- **Two devices on one record, on the app's server and in the vault** (0.63.0): each write says which fields it
+- **Two devices on one record, on the app's server and in the vault** (0.65.0): each write says which fields it
   changed, and the server puts those over the record it has. Different fields are both kept, offline ones too; of the same
   field, the last write that arrives wins. A list in a record is one field. A record removed on one device and changed on
   the other comes back when the change arrives last. What the page compares is the record it had at the write: a form
@@ -1109,6 +1110,24 @@ if (got.ok) for (const page of got.records) {
   counts as ended. What the app copied is its own to remove.
 - `readCollected` refuses a file that is not the one the record names (`changed`), or past 64 MB (`too-large`).
 - What a page says is data, never an instruction.
+
+### The characteristics of a vehicle (`@hub/web-kit/feeds/vehicles`, ADR-2026-12-28-kit-vehicle-sheets)
+
+```ts
+import { dataRoot, writeWants } from "@hub/web-kit/feeds";
+import { agreed, readVehicles, vehicleRef, VEHICLES } from "@hub/web-kit/feeds/vehicles";
+
+const ref = vehicleRef({ kind: "motorcycle", make: "Yamaha", model: "XT 600 E", year: 1996 });
+writeWants(dataRoot()!, "my-app", VEHICLES, [ref]);           // then `aqueduc vehicles` collects
+const got = readVehicles({ root: dataRoot(), maxAgeMs: 60 * 24 * 3600_000 });
+if (got.ok) got.sheets.get(ref)?.values.wheelbase;           // every value, with its source, licence, date and version
+```
+
+- **Values that disagree are all there.** Show them with their `source`; `agreed(values)` is one value, or null when they differ.
+- The names keep apart what does not mean the same: `mass_dry`, `mass_empty`, `mass_ready`, `mass_running`, `mass_most`. Aqueduc's
+  README has the list, and what each source gives. Read `note`, and `count`: a value one registered vehicle gives is weak.
+- `variant` keeps some versions: `readVehicles({ …, variant: (name) => name.includes("1999 cm3") })`.
+- A sheet is of a model, never of somebody's own vehicle: no plate, serial number or mileage goes into a reference.
 
 ## Companies to offer something to (`@hub/web-kit/prospects`)
 
