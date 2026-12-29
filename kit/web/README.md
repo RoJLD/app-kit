@@ -38,6 +38,9 @@ and the page's modules in plain JavaScript (`src/client`).
   and a test that writes in `data/` stopped the pages' one. Try the pages' parts one after the other too, not at once.
 - **From before 0.55.2, if you want it: one line in the `scripts` of the app's `package.json`**,
   `"texts": "node vendor/hub-web-kit/src/slop/slop.mjs"`, as in the template. `pnpm texts` then checks the app's texts.
+- **From before 0.59.0, for a hub, if you want it: its own copy of the server goes.** Take `src/app.ts`,
+  `src/node/server.ts`, `tools/demo.ts`, `tests/app.test.ts`, `tests/hub.test.ts` and `tests/pages.test.ts` as in
+  `kit/template-hub`, put back `search: true` and your own routes, and remove `src/node/serve.ts`. Nothing changes for one that keeps it.
 
 ## What it holds
 
@@ -66,7 +69,10 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/hub/node` | the app's switch « Laisser allumée » (0.10.0, ADR-2026-12-16-keep-on-switch): `hubRoutes({ app, env, timeoutMs })` answers `GET` and `POST /api/hub/keep`; `hubRequestAllowed(request, write)`, `KEEP_PATH`. Node only (it runs `hub.ps1 keep`) |
 | `@hub/web-kit/hub/switch` | the switch between hubs (0.11.0, ADR-2026-12-20-hubs-way-back): `switchRoutes({ env, timeoutMs, probeMs })` answers `GET /api/hub/hubs` (and `?state=1`) and `POST /api/hub/open`; `HUB_PLACE`, `HUBS_PATH`, `OPEN_PATH`. Node only (it runs `hub.ps1 hubs` and `open`) |
 | `@hub/web-kit/hub/card` | a hub's card (0.43.1, ADR-2026-12-26-hub-card): `cardRoutes({ id, label, module, version, kitVersion, search, now })` answers `GET /api/hub/card`, the document hub-card-1; `cardWords(doc)`, what a menu says of it |
-| `@hub/web-kit/hub/reads` | what a hub shows of other programs (0.43.1, ADR-2026-12-26-hub-reads): `createHubReads({ reads, dir, now, log })`, `hubReadRoutes(reads)` answers `GET /api/reads/<name>` and `POST /api/reads/<name>/again`; `jsonCommand(command, args)`, `hubCommand(args)`, `ReadFailure`; `isRow`, `textOf`, `numberOf`, `listOf`, `rowsOf` to cut an answer down. Node only |
+| `@hub/web-kit/hub/reads` | what a hub shows of other programs (0.43.1, ADR-2026-12-26-hub-reads): `createHubReads({ reads, dir, now, log })`, `hubReadRoutes(reads)` answers `GET /api/reads/<name>` and `POST /api/reads/<name>/again`; `jsonCommand(command, args)`, `hubCommand(args)`, `brainCommand(args, { app })` (0.59.0), `ReadFailure`; `isRow`, `textOf`, `numberOf`, `listOf`, `rowsOf` to cut an answer down. Node only |
+| `@hub/web-kit/hub/serve` | a hub's own server (0.59.0, below): `startHub(about, reads, { envVar, fallback })`, `hubServer(options)`, `appRoot(import.meta.url)`. Node only |
+| `@hub/web-kit/hub/demo` | the same hub on invented data (0.59.0, below): `startDemo(about, reads, invented, { envVar, fallback })`, `inventedReads(reads, invented)`, `DEMO_READY`. Node only |
+| `@hub/web-kit/hub/data` | a hub's reads of JSON files in a folder of this machine (0.59.0, below): `dataFile(places)`, `dataFiles(places)`. Node only |
 | `@hub/web-kit/client/hub-page` | the page of a hub (0.43.1, the same ADR), served under `/kit/hub-page.js` with `/kit/hub-page.css`: `mountPanels({ hub, draw })`, `createList(options)`, `figures`, `facts`, `link`, `el`, `day`, `count`, `stateOf` |
 | `@hub/web-kit/client/hubs` | the page's way back (0.11.0), served under `/kit/hubs.js`: `openHub(place)` answers `""`, or why Hub d'apps did not open; `hubMenu(button, { current })` (0.43.1, ADR-2026-12-26-hub-template): the hub's name in its bar opens the menu of hubs, loaded at the first click |
 | `@hub/web-kit/push` | Web Push's server side (0.5.0, ADR-038): `createPush({ db, publicKey, send, offReason, userOf, accept, testMessage })` (`routes`: `GET /api/push`, `POST /api/push/subscribe`, `/unsubscribe`, `/test`; `notify(user, message)`; `store`), `PUSH_MIGRATION`, `pushStore(db)`, `isPushEndpoint`, `validKeys`, `targetOf`, `pushWriteAllowed`, `PUSH_DOMAINS`, `MAX_DEVICES`. No Node import (Workers) |
@@ -641,6 +647,42 @@ mountPanels({ hub: "garden", draw: { tools: (data, content) => content.replaceCh
 - The kept answers are private: `data/` stays out of git (`privateData` closes the folder on a shared machine). The page
   keeps its last ones in the browser too, and opens on them when the server is off. Without `dir`, for data that should
   stay nowhere, the server says `no-store` and neither keeps any.
+
+### Where a read comes from (0.59.0)
+
+- **Hub d'apps**: `hubCommand(["status"])`, above.
+- **The brain**: `brainCommand(["projects", "--json"], { app: "garden" })` runs `brain projects --json`, or the program that
+  `GARDEN_BRAIN_CMD` names on a machine where `brain` is elsewhere.
+- **A file of this machine**, no program run:
+
+```ts
+import { dataFile, dataFiles } from "@hub/web-kit/hub/data";
+run: dataFile([{ setting: "GARDEN_DATA", file: "beds/list.json" }, { setting: "HUB_ROOT", file: "beds.json" }]),
+run: dataFiles([{ setting: "GARDEN_DATA", file: "*/plan.json" }]), // [{ id, doc }], id: what stands at the star
+```
+
+A setting is an environment variable that holds a folder's whole path. The first place whose setting is there is the only
+one read. A file missing from it is a failure the page says, and the next place is not tried: an old copy would pass for
+the real one. A link below the folder is refused, and no message names the folder.
+
+## A hub's server and its demo (`@hub/web-kit/hub/serve`, `/hub/demo`, 0.59.0)
+
+The part that every hub had as its own copy: the page, `/ui`, `/kit`, the health, the reads, the card, the menu of hubs and
+« Laisser allumée ». A hub made from `kit/template-hub` keeps three short files:
+
+```ts
+// src/app.ts: who it is
+export const hub: HubAbout = { id: "garden", label: "Jardin", root: appRoot(import.meta.url), search: true, routes: createApp() };
+// src/node/server.ts
+startHub(hub, reads(), { envVar: "GARDEN_PORT", fallback: 8990 });
+// tools/demo.ts
+await startDemo(hub, reads(), INVENTED, { envVar: "GARDEN_DEMO_PORT", fallback: 8991 });
+```
+
+- `routes` are the hub's own, taken before the common ones: its `/api/health` is there, else the kit's answers.
+- `waiting: () => 3` puts on its card the count of what waits for its owner. Leave it out while the hub does not know.
+- The demo runs no program and keeps nothing. Its documents go through the hub's real `shape`, and a read without an
+  invented document stops it. With `HUB_DEMO_READY=1` it listens once its lists are full, for `tests/pages.test.ts`.
 
 ## The app's switch « Laisser allumée » (`@hub/web-kit/hub/node`, ADR-2026-12-16-keep-on-switch)
 

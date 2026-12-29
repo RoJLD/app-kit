@@ -1,13 +1,15 @@
 // The server as the page meets it, on invented data: its reads, its card, its files.
+import { inventedReads } from "@hub/web-kit/hub/demo";
 import { createHubReads } from "@hub/web-kit/hub/reads";
+import { hubServer } from "@hub/web-kit/hub/serve";
 import { describe, expect, it } from "vitest";
-import { hubServer } from "../src/node/serve.ts";
-import { inventedReads } from "../tools/demo.ts";
-import { PRIVATE } from "./fixtures/invented.ts";
+import { hub } from "../src/app.ts";
+import { reads } from "../src/reads.ts";
+import { INVENTED, PRIVATE } from "./fixtures/invented.ts";
 
 const PORT = {port};
-const kept = createHubReads({ reads: inventedReads() });
-const server = hubServer({ reads: kept, port: PORT, env: {} });
+const kept = createHubReads({ reads: inventedReads(reads(), INVENTED) });
+const server = hubServer({ ...hub, reads: kept, port: PORT, env: {} });
 const get = (path: string, headers: Record<string, string> = {}) => server.request(`http://127.0.0.1:${PORT}${path}`, { headers: { host: `127.0.0.1:${PORT}`, ...headers } });
 
 describe("the server", () => {
