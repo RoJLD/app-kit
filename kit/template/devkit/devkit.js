@@ -104,7 +104,7 @@
   :where(html[data-float-bar^=t]:has(.hk-bar:not([hidden]))){--ui-float-room-top:76px}
   :where(html){padding-block:var(--ui-float-room-top,0px) var(--ui-float-room,0px);scroll-padding-block:var(--ui-float-room-top,0px) var(--ui-float-room,0px)}
   @media print{:where(html){padding-block:0}}
-  .hk-bar{position:fixed;right:16px;bottom:16px;z-index:2147483000;display:flex;gap:8px;font:600 14px/1.2 system-ui,sans-serif}
+  .hk-bar{position:fixed;right:16px;bottom:16px;z-index:2147483000;direction:ltr;display:flex;gap:8px;font:600 14px/1.2 system-ui,sans-serif}
   .hk-bar button{min-height:44px;padding:0 14px;border-radius:999px;border:2px solid #111;background:#fff;color:#111;cursor:pointer}
   .hk-bar button[aria-pressed=true]{background:#111;color:#fff}
   .hk-bar button:focus-visible{outline:3px solid #0a5cff;outline-offset:2px}
@@ -118,7 +118,7 @@
   html[data-float-bar$=l] .hk-panel{left:16px;right:auto}
   html[data-float-chip^=t] .ui-status{top:16px;bottom:auto}
   html[data-float-chip$=r] .ui-status{left:auto;right:16px}
-  html[data-float-chip$=l] .ui-status,html[data-float-chip$=l] .ui-status-panel{left:16px;right:auto}
+  :where(html:not([data-float-chip$=r])) :where(.ui-status,.ui-status-panel){left:16px;right:auto}
   html[data-float-chip^=t] .ui-status-panel{top:54px;bottom:auto}
   html[data-float-chip$=r] .ui-status-panel{left:auto;right:16px}
   .hk-bar,.ui-status{touch-action:none;user-select:none;-webkit-user-select:none}
@@ -231,7 +231,7 @@
     if (on) placePanel.hidden = true;
     if (on && !logPanel.hidden) setBacklog(false);
     if (on) setLayout(false);
-    panel.hidden = (!on && pins.length === 0) || !logPanel.hidden || !layPanel.hidden; draw();
+    panel.hidden = (!on && pins.length === 0) || !logPanel.hidden || !layPanel.hidden || !placePanel.hidden; draw();
   }
   // The backlog panel: one read when it opens (the server keeps its answer a while), Refresh reads again.
   let logData = null, logSeq = 0, logSaid = null;
@@ -239,7 +239,7 @@
     if (!on && logPanel.hidden) return;
     logPanel.hidden = !on; bLog.setAttribute('aria-pressed', String(on));
     if (on) { if (reviewing) setReview(false); setLayout(false); panel.hidden = placePanel.hidden = true; loadBacklog(false); }
-    else { panel.hidden = (!reviewing && pins.length === 0) || !layPanel.hidden; draw(); }
+    else { panel.hidden = (!reviewing && pins.length === 0) || !layPanel.hidden || !placePanel.hidden; draw(); }
   }
   async function readBacklog(refresh) {
     if (!BACKLOG) return { ok: false, why: logAttr === 'off' ? 'this page reads no backlog (data-backlog="off")' : 'data-backlog is not a path of this page\'s own server' };
@@ -373,13 +373,18 @@
   for (const p of Object.keys(HOME)) { const c = store.get('place-' + p); if (CORNERS.includes(c)) place[p] = c; }
   if (place.bar === place.chip) Object.assign(place, HOME);
   // A corner kept from another visit may move a page already drawn: the kit's doing, not a shift of the page's own.
-  if (Object.keys(HOME).some(p => place[p] !== HOME[p])) excuse();
+  if (Object.keys(HOME).some(p => place[p] !== HOME[p])) excuse(true);
   writePlace();
-  function excuse() { const span = [now(), Infinity]; scans.push(span); setTimeout(() => { span[1] = now(); if (scans.length > 20) scans.shift(); }, 300); }
+  /** The shifts of the next 300 ms are the kit's; at the load, those of the next two frames alone, since the page still draws its own. */
+  function excuse(load) {
+    const span = [now(), Infinity]; scans.push(span);
+    const end = () => { if (span[1] === Infinity) { span[1] = now(); if (scans.length > 20) scans.shift(); } };
+    if (load && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(end));
+    setTimeout(end, 300);
+  }
   function writePlace() {
     for (const [p, key] of [['bar', 'floatBar'], ['chip', 'floatChip']]) {
-      // Right to left, base.css starts the chip at the right: its left corner is then written too.
-      if (place[p] === HOME[p] && !(p === 'chip' && html.dir === 'rtl')) delete html.dataset[key]; else html.dataset[key] = place[p];
+      if (place[p] === HOME[p]) delete html.dataset[key]; else html.dataset[key] = place[p];
     }
   }
   function pieceNode(p) { return p === 'bar' ? bar : document.querySelector(PIECES.chip); }
@@ -689,7 +694,7 @@
     if (!on && layPanel.hidden) return;
     layPanel.hidden = !on; bLay.setAttribute('aria-pressed', String(on));
     if (on) { if (reviewing) setReview(false); setBacklog(false); panel.hidden = placePanel.hidden = true; runLayout(); }
-    else { unmark(); panel.hidden = !reviewing && pins.length === 0; draw(); }
+    else { unmark(); panel.hidden = (!reviewing && pins.length === 0) || !placePanel.hidden; draw(); }
   }
   async function runLayout(keep) {
     const seq = ++laySeq; unmark(); laySaid = null;
