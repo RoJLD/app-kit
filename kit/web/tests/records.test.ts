@@ -655,6 +655,68 @@ describe("the app's server", () => {
     third.r.close();
   });
 
+  it("keeps on the device what the server took: a server that stops loses no write, on this page nor the next", async () => {
+    const a = app();
+    const d = a.device();
+    const first = a.page(d);
+    await first.r.ready;
+    await first.r.put("t", { id: "a", name: "old", km: 1 }).saved;
+    first.window.dispatchEvent(new Event("online"));
+    await settle();
+    await first.r.put("t", { ...first.r.get("t", "a")!, name: "new" }).saved;
+    await first.r.put("t", { id: "gone" }).saved;
+    await first.r.remove("t", "gone").saved;
+    a.net.up = false;
+    // The page that is open asks again, and shows what it wrote.
+    first.window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(first.r.all("t")).toEqual([{ id: "a", name: "new", km: 1 }]);
+    first.r.close();
+    // The next page too: its own change goes over the last one, not over the one before.
+    const second = a.page(d);
+    await second.r.ready;
+    expect(second.r.all("t")).toEqual([{ id: "a", name: "new", km: 1 }]);
+    await second.r.put("t", { ...second.r.get("t", "a")!, km: 2 }).saved;
+    a.net.up = true;
+    second.window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(a.raw.prepare("SELECT doc FROM records").all().map((x: any) => JSON.parse(x.doc))).toEqual([{ id: "a", name: "new", km: 2 }]);
+    second.r.close();
+  });
+
+  it("keeps on the device a write sent by a later page, when the server stops right after", async () => {
+    const a = app();
+    const d = a.device();
+    const first = a.page(d);
+    await first.r.ready;
+    a.net.up = false;
+    await first.r.put("t", { id: "a", n: 1 }).saved;
+    first.r.close();
+    a.net.up = true;
+    // The status chip sends what waits; no list is read after it.
+    await first.place.outbox.flush();
+    a.net.up = false;
+    const second = a.page(d);
+    await second.r.ready;
+    expect(second.r.all("t")).toEqual([{ id: "a", n: 1 }]);
+    second.r.close();
+  });
+
+  it("does not keep a record the server refused", async () => {
+    const a = app({ check: (_l, _id, doc) => (doc && doc.bad ? "refusé" : null) });
+    const d = a.device();
+    const { r } = a.page(d);
+    await r.ready;
+    await r.put("t", { id: "a", n: 1 }).saved;
+    await expect(r.put("t", { id: "a", bad: 1 }).saved).rejects.toMatchObject({ why: "refusé" });
+    r.close();
+    a.net.up = false;
+    const next = a.page(d);
+    await next.r.ready;
+    expect(next.r.all("t")).toEqual([{ id: "a", n: 1 }]);
+    next.r.close();
+  });
+
   it("replaces everything in one go, or nothing, and shows it offline afterwards", async () => {
     const a = app({ check: (_l, _id, doc) => (doc && doc.bad ? "refusé" : null) });
     const d = a.device();
