@@ -237,6 +237,16 @@ document.addEventListener("click", (e) => { if (e.target.closest("button")) { if
     expect(await tried(false)).toEqual(['/: a click on "Next" empties what was typed in input[name="note"]']);
   }, 120_000);
 
+  live("types a number as someone would, so that a page that saves it gives the same one back", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let w = "3.3"; const draw = () => { document.querySelector("main").innerHTML = '<input id="w" aria-label="w" type="number" step=".1" min=".2" value="' + w + '"><button>Next</button>'; };
+document.addEventListener("change", (e) => { w = String(Math.round(e.target.value * 100) / 100); draw(); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual([]);
+  }, 120_000);
+
   live("still names a field with an id when what is around it changes at each drawing", async () => {
     const root = garden(), file = join(root, "src", "node", "server.ts");
     const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>

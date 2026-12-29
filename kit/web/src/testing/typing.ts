@@ -106,7 +106,8 @@ export function fillAll(scope?: string): string {
     else if (e.type === 'number') {
       // a number of the field's own range that no other field holds, as far as the range allows
       const step = Number(e.step) || 1, min = e.min === '' ? 0 : Number(e.min), max = e.max === '' ? Infinity : Number(e.max);
-      let v = min + step * (30 + n); if (v > max) v = max; if (String(v) === was) v -= step;
+      let v = min + step * (30 + n); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v -= step;
+      v = Number(v.toFixed(9)); // 4.3 and not 4.300000000000001, which an app rightly gives back as 4.3
       set(e, 'value', String(v));
     } else {
       let v = FIXED[e.type] || 'typed' + n + 'x'; if (e.type === 'email') v += '@example.org'; if (e.type === 'url') v = 'https://example.org/' + v;
