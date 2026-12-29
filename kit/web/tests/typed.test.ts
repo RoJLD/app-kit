@@ -206,6 +206,13 @@ describe("what was saved or given up", () => {
     expect(at("#name").value).toBe("Elm");
   });
 
+  it("goes with the form's own reset", () => {
+    fill();
+    told(at("#add"), "reset");
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["", "7", "Ivy", "spots"]);
+  });
+
   it("is kept when the save failed, and let go by the one that did it", () => {
     fill();
     typed.saving(at("#add")); // it failed: never called

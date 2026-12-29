@@ -11,7 +11,7 @@
 //
 //   typed.clear();                                       another record, another screen: nothing goes from one to the other
 //
-// Kept: a field someone changed (its input or change event), even back to what it held. One that nobody touched takes the
+// Kept: a field someone changed (its input event; a script that fills one for them sends it too), even back to what it held. One that nobody touched takes the
 // page's new value, whether the page wrote it in its HTML or set it by script. A field that is not drawn for a
 // while finds its text again when it comes back, until clear().
 //
@@ -93,6 +93,9 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   };
   page.addEventListener("input", onType, true);
   page.addEventListener("change", onType, true);
+  // a form put back to the page's values by its reset holds nothing of a hand
+  const onReset = (/** @type {any} */ e) => { if (!e.defaultPrevented) for (const el of e.target.querySelectorAll(FIELDS)) { touched.delete(el); said.delete(el); } };
+  page.addEventListener("reset", onReset);
 
   /** The fields of a part of the page, each under its own words. @param {any} root @returns {Map<string, any>} */
   function fields(root) {
@@ -181,6 +184,6 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     /** Everything given up: another record, another screen. What the screen still shows is no longer kept. */
     clear() { held.clear(); touched = new WeakMap(); },
     /** Listens no more. */
-    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); },
+    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("reset", onReset); },
   };
 }
