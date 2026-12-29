@@ -82,6 +82,12 @@ describe("every document of a kind", () => {
     expect(await failed(dataFiles([{ setting: "GARDEN_DATA", file: "*/now/steps.json" }], { env: { GARDEN_DATA: data } })())).toEqual({ code: "unreadable", says: "wine/now/steps.json: ENOTDIR" });
   });
 
+  it("fails on a link to nowhere inside one of them", async () => {
+    const data = folder({ "bread/now/steps.json": "1", "wine/note.txt": "" });
+    if (!tryLink(join(data, "gone"), join(data, "wine", "now"), "junction")) return;
+    expect(await failed(dataFiles([{ setting: "GARDEN_DATA", file: "*/now/steps.json" }], { env: { GARDEN_DATA: data } })())).toEqual({ code: "unreadable", says: "wine/now/steps.json: a link" });
+  });
+
   it("passes over a folder that is a link", async () => {
     const other = folder({ "steps.json": "9" });
     const data = folder({ "bread/steps.json": "1" });

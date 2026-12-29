@@ -57,8 +57,19 @@ async function documentAt(folder: string, parts: readonly string[]): Promise<unk
   }
 }
 
-/** Whether nothing is there. What is there and cannot be read is not missing: reading it then says why. */
-const missing = (path: string): Promise<boolean> => lstat(path).then(() => false, (err: unknown) => (err as NodeJS.ErrnoException).code === "ENOENT");
+/**
+ * Whether nothing is there. What is there and cannot be read is not missing, a link to nowhere among them: reading it
+ * then says why. So each part is looked at by itself, never through a link.
+ */
+async function missing(folder: string, parts: readonly string[]): Promise<boolean> {
+  let at = folder;
+  for (const part of parts) {
+    const seen = await lstat((at = join(at, part))).catch((err: unknown) => (err as NodeJS.ErrnoException).code);
+    if (seen === "ENOENT") return true;
+    if (typeof seen !== "object" || seen.isSymbolicLink()) return false;
+  }
+  return false;
+}
 
 /** Reads one JSON document. */
 export function dataFile(places: readonly DataPlace[], options: DataOptions = {}): () => Promise<unknown> {
@@ -96,7 +107,7 @@ export function dataFiles(places: readonly DataPlace[], options: DataOptions = {
       const id = name.slice(before.length, name.length - after.length);
       if (!name.startsWith(before) || !name.endsWith(after) || !ID.test(id)) continue;
       const path = parts.map((p, i) => (i === at ? name : p));
-      if (at < parts.length - 1 && (await missing(join(folder, ...path)))) continue; // a folder without this kind
+      if (at < parts.length - 1 && (await missing(folder, path))) continue; // a folder without this kind
       found.push({ id, doc: await documentAt(folder, path) });
     }
     if (!found.length) throw new ReadFailure("unreadable", null, `${file}: none there`);
