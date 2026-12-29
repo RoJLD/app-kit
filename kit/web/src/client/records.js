@@ -19,14 +19,18 @@
 // - Nothing is written before `ready`: a page that has not read its lists would write over what it has not seen.
 // - What this page wrote is taken back step by step (`undo()`, `redo()`), the last 50 writes.
 // - `replace(copy)` puts a whole copy in the place of what is there, seen all at once, in the places that can.
-// - The last write of a record that arrives wins, whole. Two people who change the same record at once: one is lost.
+// - On the app's server, two devices that change different fields of one record both keep theirs; of the same field, the
+//   last write that arrives wins. In the other places the last write wins, whole.
 
 import { createOutbox, indexedDbStore, jsonSender } from "./outbox.js";
 import { createReads, indexedDbReads } from "./reads.js";
 
 /** @typedef {Readonly<{ id: string } & Record<string, any>>} RecordDoc */
 
-/** One write: the record, whole, or null to remove it. @typedef {{ list: string, id: string, doc: RecordDoc | null }} Change */
+/**
+ * One write: the record, whole, or null to remove it. `fields`: those the page changed, when the record was there before.
+ * @typedef {{ list: string, id: string, doc: RecordDoc | null, fields?: string[] }} Change
+ */
 
 /**
  * What a place tells the store: a list as it is there. `sure`: the place has answered (not a copy that may be old).
@@ -35,7 +39,8 @@ import { createReads, indexedDbReads } from "./reads.js";
 
 /**
  * Where the records are kept. `open` answers false when this page has no such place. `write` resolves once the place has
- * the record, or will have it whatever happens to the page (the outbox). `keeps`: whether it outlives the page. `echoes`:
+ * the record, or will have it whatever happens to the page (the outbox); it answers the record as the place has it, when
+ * that is not the one written (another device's fields are in it). `keeps`: whether it outlives the page. `echoes`:
  * whether `watch` tells this page's own writes too, before or after `write` resolves. `atOnce`: how many writes it takes at
  * the same time (no limit when it is left out).
  * @typedef {{
@@ -45,7 +50,7 @@ import { createReads, indexedDbReads } from "./reads.js";
  *   atOnce?: number,
  *   open(): Promise<boolean>,
  *   watch(lists: readonly string[], events: PlaceEvents): () => void,
- *   write(change: Change): Promise<void>,
+ *   write(change: Change): Promise<RecordDoc | void>,
  *   replace?(lists: Record<string, RecordDoc[]>, progress: (done: number, total: number) => void): Promise<void>,
  * }} Place
  */
@@ -106,11 +111,28 @@ function plain(doc) {
 }
 
 /** Whether two records say the same, whatever the order of their fields. @param {any} a @param {any} b @returns {boolean} */
-function same(a, b) {
+export function same(a, b) {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+}
+
+/** The fields that differ from one record to the next, those added and taken off included. @param {RecordDoc} before @param {RecordDoc} doc */
+const changedFields = (before, doc) => [...new Set([...Object.keys(before), ...Object.keys(doc)])].filter((k) => Object.hasOwn(before, k) !== Object.hasOwn(doc, k) || !same(before[k], doc[k]));
+
+/**
+ * A record with the fields a page changed, over what another device made of it. A field is taken whole, a list in it too.
+ * @template {{ id: string } & Record<string, any>} T
+ * @param {T} theirs @param {T} mine @param {readonly string[]} fields @returns {T}
+ */
+export function withFields(theirs, mine, fields) {
+  const out = new Map(Object.entries(theirs));
+  for (const k of fields) {
+    if (Object.hasOwn(mine, k)) out.set(k, mine[k]);
+    else out.delete(k);
+  }
+  return /** @type {T} */ (Object.fromEntries(out));
 }
 
 /**
@@ -125,8 +147,8 @@ export function createRecords({ lists, places = [], newId = () => crypto.randomU
   const there = new Map(lists.map((name) => [name, new Map()]));
   /**
    * The writes the place does not have yet, or has taken and not told back yet (`taken`), by « list/id ». `before`: what
-   * the place said when the first left; `sent`: what left since.
-   * @type {Map<string, { change: Change, running: boolean, taken: boolean, error: unknown, before: RecordDoc | null, sent: (RecordDoc | null)[], waiting: { resolve: () => void, reject: (error: unknown) => void }[] }>}
+   * the place said when the first left; `sent`: what left since. `base`: what the place took last, that the next write changes.
+   * @type {Map<string, { change: Change, running: boolean, taken: boolean, error: unknown, before: RecordDoc | null, base: RecordDoc | null, sent: (RecordDoc | null)[], waiting: { resolve: () => void, reject: (error: unknown) => void }[] }>}
    */
   const waiting = new Map();
   /** The writes that wait for their turn, and how many are on their way. @type {(() => void)[]} */
@@ -255,13 +277,13 @@ export function createRecords({ lists, places = [], newId = () => crypto.randomU
     return ![before, ...sent].some((doc) => same(doc, said));
   }
 
-  /** One write to the place, once it has room for it. @param {Change} change */
+  /** One write to the place, once it has room for it. @param {Change} change @returns {Promise<RecordDoc | void>} */
   async function toPlace(change) {
     const to = /** @type {Place} */ (place);
     if (going >= (to.atOnce ?? Infinity)) await new Promise((go) => line.push(() => go(undefined)));
     going += 1;
     try {
-      await to.write(change);
+      return await to.write(change);
     } finally {
       going -= 1;
       line.shift()?.();
@@ -276,14 +298,16 @@ export function createRecords({ lists, places = [], newId = () => crypto.randomU
     w.error = null;
     tell();
     const { change } = w;
-    if (!w.sent.length) w.before = listOf(change.list).get(change.id) ?? null;
+    if (!w.sent.length) w.before = w.base = listOf(change.list).get(change.id) ?? null;
     w.sent.push(change.doc);
     const asked = w.waiting.splice(0);
     try {
-      await toPlace(change);
+      const stored = (await toPlace(w.base && change.doc ? { ...change, fields: changedFields(w.base, change.doc) } : change)) ?? change.doc;
+      // (a write refused is not what the next one starts from: its fields go again)
+      w.base = change.doc;
       // (a place that echoes tells it itself, and maybe another person's write since: not to be covered)
       if (!place?.echoes) {
-        if (change.doc) listOf(change.list).set(change.id, change.doc);
+        if (stored) listOf(change.list).set(change.id, freeze(stored));
         else listOf(change.list).delete(change.id);
       }
       asked.forEach((a) => a.resolve());
@@ -310,7 +334,7 @@ export function createRecords({ lists, places = [], newId = () => crypto.randomU
   /** @param {Change} change @returns {Promise<void>} */
   function queue(change) {
     const key = `${change.list}/${change.id}`;
-    const w = waiting.get(key) ?? { change, running: false, taken: false, error: null, before: null, sent: [], waiting: [] };
+    const w = waiting.get(key) ?? { change, running: false, taken: false, error: null, before: null, base: null, sent: [], waiting: [] };
     w.change = change;
     w.taken = false;
     waiting.set(key, w);
@@ -973,23 +997,19 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
   let writes = 0;
 
   /** What the server said last, with a write in it. @param {any} data @param {Change} change */
-  const withChange = (data, { list, id, doc }) => {
-    const others = (data?.lists?.[list] ?? []).filter((/** @type {RecordDoc} */ d) => d.id !== id);
-    return { ...data, lists: { ...data?.lists, [list]: doc ? [...others, doc] : others } };
+  const withChange = (data, { list, id, doc, fields }) => {
+    /** @type {RecordDoc[]} */
+    const docs = data?.lists?.[list] ?? [];
+    const theirs = docs.find((d) => d.id === id);
+    const others = docs.filter((d) => d.id !== id);
+    return { ...data, lists: { ...data?.lists, [list]: doc ? [...others, theirs && fields ? withFields(theirs, doc, fields) : doc] : others } };
   };
 
   /** The lists with this device's waiting writes over them. @param {readonly string[]} lists @param {any} data @param {PlaceEvents} events @param {boolean} sure */
   async function give(lists, data, events, sure) {
     const queued = await outbox.pending();
-    for (const list of lists) {
-      const docs = new Map((data?.lists?.[list] ?? []).map((/** @type {RecordDoc} */ d) => [d.id, d]));
-      for (const e of queued) {
-        if (e.list !== list) continue;
-        if (e.doc) docs.set(e.record, /** @type {RecordDoc} */ (e.doc));
-        else docs.delete(e.record);
-      }
-      events.list(list, /** @type {RecordDoc[]} */ ([...docs.values()]), sure);
-    }
+    const now = queued.reduce((d, e) => withChange(d, /** @type {Change} */ ({ list: e.list, id: e.record, doc: e.doc, fields: e.fields })), data);
+    for (const list of lists) events.list(list, now?.lists?.[list] ?? [], sure);
   }
 
   /** @type {Place & { outbox: typeof outbox, reads: typeof reads }} */
@@ -1042,7 +1062,7 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
       };
     },
 
-    async write({ list, id, doc }) {
+    async write({ list, id, doc, fields }) {
       writes += 1;
       // Asked now, waited for only by the kept copy: the outbox takes the event before anything else can happen on the
       // page. A sign-out in the next task would otherwise leave it with no author, or with the next person's name.
@@ -1050,16 +1070,20 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
       /** The record the copy held before this write. @type {{ doc: RecordDoc | null } | null} */
       let before = null;
       const inCopy = (/** @type {any} */ data) => /** @type {RecordDoc | null} */ (data?.lists?.[list]?.find((/** @type {RecordDoc} */ d) => d.id === id) ?? null);
-      const keep = async () => reads.change(path, (data) => {
+      /** What this write made of it there: with its fields only, a newer read may have others. @type {RecordDoc | null} */
+      let kept = doc;
+      const keep = async (/** @type {Change} */ what) => reads.change(path, (data) => {
         before ??= { doc: inCopy(data) };
-        return withChange(data, { list, id, doc });
+        const next = withChange(data, what);
+        kept = inCopy(next);
+        return next;
       }, await session);
       // (only over this write: a read, or another write, may have come since)
-      const putBack = async () => reads.change(path, (data) => (before && same(inCopy(data), doc) ? withChange(data, { list, id, doc: before.doc }) : data), await session);
-      const event = await outbox.add({ list, record: id, doc });
+      const putBack = async () => reads.change(path, (data) => (before && same(inCopy(data), kept) ? withChange(data, { list, id, doc: before.doc }) : data), await session);
+      const event = await outbox.add({ list, record: id, doc, ...(fields ? { fields } : {}) });
       // The copy on the device holds it from now on, whoever sends it (this page, a later one, the status chip): the
       // server may stop before the next read, and the record of before would then be written over this one.
-      void keep();
+      void keep({ list, id, doc, fields });
       try {
         // A flush already running left before this event: the next one takes it.
         for (let turn = 0; turn < 3; turn += 1) {
@@ -1073,8 +1097,9 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
           }
           if (answer) {
             // Again: a read asked in between may have kept the lists without it.
-            void keep();
-            break;
+            const stored = /** @type {RecordDoc | undefined} */ (answer.doc);
+            void keep(stored ? { list, id, doc: stored } : { list, id, doc, fields });
+            return stored;
           }
         }
       } catch (error) {

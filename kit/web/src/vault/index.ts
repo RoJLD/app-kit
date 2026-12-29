@@ -26,7 +26,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomInt } from "node:crypto";
 import { Hono, type Context } from "hono";
 // @ts-ignore: an app's type check reads no .js of its packages; the kit's own (tsconfig.json) does.
-import { MAX_RECORD_BYTES, isListName, isRecordId } from "../client/records.js";
+import { MAX_RECORD_BYTES, isListName, isRecordId, same, withFields } from "../client/records.js";
 import { pushWriteAllowed as writeAllowed } from "../push/index.ts";
 import type { SqlDb } from "../store/db.ts";
 import { WORDS_FR } from "./words-fr.ts";
@@ -413,15 +413,30 @@ export function createVault(options: VaultOptions): Vault {
     o.secret = next;
   }
 
-  function checked(list: unknown, id: unknown, doc: unknown): { list: string; id: string; doc: VaultDoc | null } {
+  function checked(list: unknown, id: unknown, doc: unknown, rule = true): { list: string; id: string; doc: VaultDoc | null } {
     const no = (why: string) => new VaultRefused("record", 400, why);
     if (typeof list !== "string" || !lists.includes(list)) throw no("no such list");
     if (typeof id !== "string" || !isRecordId(id)) throw no("not a record's id");
     if (doc !== null && (typeof doc !== "object" || Array.isArray(doc) || (doc as VaultDoc).id !== id)) throw no("not a record");
     if (Buffer.byteLength(JSON.stringify(doc)) > MAX_RECORD_BYTES) throw no(`over ${MAX_RECORD_BYTES / 1024} KiB`);
-    const why = options.check?.(list, id, doc as VaultDoc | null);
+    const why = rule && options.check?.(list, id, doc as VaultDoc | null);
     if (why) throw no(why);
     return { list, id, doc: doc as VaultDoc | null };
+  }
+
+  /** The fields a page changed, over the record as it is now (ADR-2026-12-28-kit-merge-fields): `alone` keeps others out. */
+  async function merged(owner: string, key: Buffer, list: string, id: string, doc: VaultDoc | null, fields: unknown): Promise<VaultDoc | null> {
+    if (!doc || fields === undefined) return doc;
+    if (!Array.isArray(fields) || !fields.every((f) => typeof f === "string")) throw new VaultRefused("record", 400, "not the names of fields");
+    const row = await db.first<{ sealed: string }>("SELECT sealed FROM vault_records WHERE owner = ? AND list = ? AND id = ?", [owner, list, id]);
+    if (!row) return doc;
+    let theirs: VaultDoc;
+    try {
+      theirs = openRecord(key, owner, list, id, row.sealed);
+    } catch {
+      return doc; // unreadable: this one takes its place, as it did
+    }
+    return withFields(theirs, doc, fields);
   }
 
   const put = (owner: string, list: string, sealed: string, id: string, over: boolean) => ({
@@ -564,12 +579,16 @@ export function createVault(options: VaultOptions): Vault {
   })));
 
   app.post(`${path}/records`, route((c, owner, body) => alone(owner, async () => {
-    const o = await current(c, owner);
-    const { list, id, doc } = checked(body.list, body.record, body.doc);
+    const before = await current(c, owner);
+    const { list, id } = checked(body.list, body.record, body.doc, false);
+    const whole = await merged(owner, before.secret.key, list, id, body.doc as VaultDoc | null, body.fields);
+    // Asked again after the last wait: a closing in between blanked the key, and nothing may be sealed with that one.
+    const o = need(c, owner);
+    const { doc } = checked(list, id, whole);
     const write = doc ? put(owner, list, sealRecord(o.secret.key, owner, list, doc), id, true) : { sql: "DELETE FROM vault_records WHERE owner = ? AND list = ? AND id = ?", params: [owner, list, id] };
     renew(owner, o);
     await db.run(write.sql, write.params);
-    return c.json({ status: "applied" });
+    return c.json({ status: "applied", ...(same(doc, body.doc) ? {} : { doc }) });
   })));
 
   return { routes: app, add, close };
