@@ -73,14 +73,14 @@ class Client {
     this.#wait(() => true);
     socket.once("close", () => clearTimeout(this.#late));
   }
-  /** Ends the connection when `late` still holds and nothing more came for `idleMs`, unless the app has not read what came (`full`), or five times that in all. */
+  /** Ends the connection when `late` still holds and nothing more came for `idleMs`, unless the app had not read what came (`full`) at one end of that time or the other, or five times that in all. */
   #wait(late: () => boolean, full: () => boolean = () => false, since = Date.now()): void {
     clearTimeout(this.#late);
-    const socket = this.#socket, got = socket.bytesRead;
+    const socket = this.#socket, got = socket.bytesRead, held = full();
     if (socket.destroyed) return;
     this.#late = setTimeout(() => {
       if (!late()) return;
-      if ((socket.bytesRead === got && !full()) || Date.now() - since >= 5 * this.#idleMs) socket.destroy();
+      if ((socket.bytesRead === got && !held && !full()) || Date.now() - since >= 5 * this.#idleMs) socket.destroy();
       else this.#wait(late, full, since);
     }, this.#idleMs).unref();
   }
