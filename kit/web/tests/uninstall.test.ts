@@ -14,7 +14,7 @@ import { runAlone } from "../src/alone/index.ts";
 import { entryKey, filesBeside, keptData } from "../src/alone/uninstall.ts";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 }); // real git clones, a real server
-let work: string, root: string, lines: string[], calls: string[][], listed: Map<string, string>, brain: string | undefined, home: string;
+let work: string, root: string, lines: string[], calls: string[][], listed: Map<string, string>, served: string | null, brain: string | undefined, home: string;
 const cfg = () => readConfig(root);
 const says = () => lines.join("\n");
 const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...a], { cwd, encoding: "utf8" });
@@ -26,6 +26,10 @@ const exec: Exec = async (command, args, o) => {
   const ok = (out = "", code = 0) => ({ code, out, err: "" });
   if (command === "git") return execFile(command, args, o);
   calls.push([command, ...args]);
+  if (command === "tailscale" && served !== null) {
+    if (args.at(-1) === "off") served = "{}";
+    return ok(served);
+  }
   if (command === "powershell.exe") return ok(`${join(work, "Desktop")}\r\n${join(work, "Programs")}\r\n`);
   if (command === "reg.exe") {
     if (args[0] === "add") listed.set(args[3]!, `${args[5]}    ${args[7]}`);
@@ -42,7 +46,7 @@ beforeEach(() => {
   brain = process.env.BRAIN_HOME;
   work = mkdtempSync(join(tmpdir(), "uninstall-"));
   process.env.BRAIN_HOME = join(work, "brain");
-  [lines, calls, listed] = [[], [], new Map()];
+  [lines, calls, listed, served] = [[], [], new Map(), null];
   const dev = join(work, "dev");
   git(work, "init", "-q", "--bare", "-b", "main", "origin.git");
   git(work, "clone", "-q", "origin.git", "dev");
@@ -106,6 +110,23 @@ describe("uninstall", () => {
     const other = JSON.parse(readFileSync(join(kept!, "kept.json"), "utf8")) as object;
     writeFileSync(join(kept!, "kept.json"), JSON.stringify({ ...other, app: "kitchen" }));
     expect(await put("restore", kept!, "--apply")).toBe(2);
+  });
+
+  it("takes back the address Tailscale carries to the app, and no other", async () => {
+    const carries = (to: string) => JSON.stringify({ TCP: { 1: { HTTPS: true } }, Web: { "pc.example.test:1": { Handlers: { "/": { Proxy: to } } } } });
+    served = carries("http://127.0.0.1:1");
+    expect(await run("linux", "uninstall")).toBe(0);
+    expect(says()).toContain("its address on your private network");
+    expect(served).not.toBe("{}");
+    expect(await run("linux", "uninstall", "--apply")).toBe(0);
+    expect(served).toBe("{}");
+    expect(says()).toContain("Tailscale no longer carries the address");
+
+    process.chdir(home);
+    git(work, "clone", "-q", "origin.git", "garden");
+    const other = (served = carries("http://127.0.0.1:2"));
+    expect(await run("linux", "uninstall", "--apply")).toBe(0);
+    expect(served).toBe(other);
   });
 
   it("erases the data only when the app is named", async () => {

@@ -20,6 +20,8 @@ import { closeFolder, privateData } from "../src/alone/private.ts";
 import { ensurePython } from "../src/alone/python.ts";
 import { runSetup } from "../src/alone/setup.ts";
 import { ownProcess } from "../src/alone/server.ts";
+import { certificateFolder, doorPort } from "../src/alone/certificate.ts";
+import { makeCertificate, putCertificate } from "./certificate.ts";
 
 // The real servers are started and stopped by this machine's own means: Windows tells a process's command line by
 // PowerShell, a second or more each time, and makes a folder's junction without the right a symbolic link asks for.
@@ -857,6 +859,257 @@ describe("access: who can reach the app, from this computer", () => {
     expect(await store((s) => s.useKey(keyIn(shown[1]!)))).toBe("local");
     expect(await run("open", "--no-window")).toBe(0);
     expect(shown).toHaveLength(2);
+  });
+
+  describe("phone: by Tailscale", () => {
+    // Tailscale as its command line answers (1.106), its private network alone.
+    let ts: { state: string; suffix: string; certs: string[] | null; ip: string; serve: Record<string, unknown>; asked: string[]; there: boolean; stuck: boolean };
+    const NAME = "pc.tail1234.ts.net";
+    const mine = () => ({ TCP: { [port]: { HTTPS: true } }, Web: { [`${NAME}:${port}`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } } } });
+    const byDoor = () => ({ TCP: { [port]: { TCPForward: `127.0.0.1:${doorPort(port)}`, ProxyProtocol: 1 } } });
+    const asked = (word: string) => ts.asked.filter((a) => a.startsWith(word) && !a.endsWith("--json"));
+    beforeEach(() => {
+      ts = { state: "Running", suffix: "tail1234.ts.net", certs: [NAME], ip: "100.64.0.1", serve: {}, asked: [], there: true, stuck: false };
+      options.exec = async (command, args, o) => {
+        if (!/tailscale/i.test(command)) return exec(command, args, o);
+        const said = (code: number, out = "", err = "") => ({ code, out, err, timedOut: false });
+        if (!ts.there || command !== "tailscale") return said(-1, "", "ENOENT");
+        const line = args.join(" ");
+        ts.asked.push(line);
+        if (line === "status --json") return said(0, JSON.stringify({ BackendState: ts.state, MagicDNSSuffix: ts.suffix, CertDomains: ts.certs, Self: { TailscaleIPs: [ts.ip] } }));
+        if (line === "serve status --json") return said(0, JSON.stringify(ts.serve));
+        if (ts.stuck) return said(1, "", "error: not now");
+        if (line === `serve --bg --yes --https=${port} http://127.0.0.1:${port}`) ts.serve = mine();
+        else if (line === `serve --bg --yes --tcp=${port} --proxy-protocol=1 tcp://127.0.0.1:${doorPort(port)}`) ts.serve = byDoor();
+        else if (line === `serve --${JSON.stringify(ts.serve).includes("TCPForward") ? "tcp" : "https"}=${port} off`) ts.serve = {};
+        else return said(1, "", `unexpected: ${line}`);
+        return said(0);
+      };
+      ready();
+    });
+
+    it("plans, then carries the address and opens, with a code for the camera; closing takes it back", async () => {
+      expect(await run("access", "phone")).toBe(2);
+      expect(says()).toContain("needs your name");
+      expect(await run("access", "phone", "--name", "Alice")).toBe(0);
+      expect(says()).toContain(`would open to your own devices at https://${NAME}:${port}`);
+      expect(asked("serve")).toEqual([]);
+      expect((await store((s) => s.read())).level).toBe("me");
+
+      expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(0);
+      expect(await store((s) => s.read())).toEqual({ level: "private", origin: `https://${NAME}:${port}` });
+      expect(ts.serve).toEqual(mine());
+      expect(says()).toContain("█");
+      expect(says()).toContain("the app is stopped: start it");
+      expect(await store((s) => s.useKey(keyIn(says())))).toBe("local");
+      lines.length = 0;
+      await run("access");
+      expect(says()).toContain("to your private network alone");
+
+      // Again: another way in, nothing carried twice.
+      lines.length = 0;
+      expect(await run("access", "phone", "--apply")).toBe(0);
+      expect(asked("serve")).toHaveLength(1);
+      expect(await store((s) => s.useKey(keyIn(says())))).toBe("local");
+
+      expect(await run("access", "me", "--apply")).toBe(0);
+      expect(ts.serve).toEqual({});
+      expect(asked("funnel")).toEqual([]);
+    });
+
+    it("names the gesture that is missing, and changes nothing", async () => {
+      const refused = async (word: string) => {
+        lines.length = 0;
+        expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(2);
+        expect(says()).toContain(word);
+      };
+      ts.there = false;
+      await refused("https://tailscale.com/download");
+      ts.there = true;
+      ts.state = "NeedsLogin";
+      await refused("not connected here (NeedsLogin)");
+      Object.assign(ts, { state: "Running", certs: null });
+      await refused("Enable HTTPS");
+      ts.suffix = "home.example";
+      await refused(`Put in ${certificateFolder()} the certificate of a name that leads to 100.64.0.1`);
+      Object.assign(ts, { suffix: "tail1234.ts.net", certs: [NAME] });
+      ts.serve = { ...mine(), AllowFunnel: { [`${NAME}:${port}`]: true } };
+      await refused("whole internet");
+      ts.serve = { Foreground: { a1: { ...mine(), AllowFunnel: { [`${NAME}:${port}`]: true } } } };
+      await refused("whole internet");
+      // On another port, by its page or by its connections, to the app or to its door.
+      const other = { AllowFunnel: { [`${NAME}:443`]: true, [`${NAME}:8443`]: false } };
+      for (const to of [`http://127.0.0.1:${port}`, `http://localhost:${port}/`, String(port), `https+insecure://127.0.0.1:${doorPort(port)}`]) {
+        ts.serve = { ...mine(), Web: { ...mine().Web, [`${NAME}:443`]: { Handlers: { "/": { Proxy: to } } } }, ...other };
+        await refused("whole internet, on port 443");
+      }
+      ts.serve = { Foreground: { a1: { TCP: { 443: { TCPForward: `127.0.0.1:${doorPort(port)}` } }, ...other } } };
+      await refused("whole internet, on port 443");
+      ts.serve = { TCP: { [port]: { HTTP: true } }, Web: mine().Web };
+      await refused("something else on port");
+      ts.serve = { TCP: { [port]: { TCPForward: "127.0.0.1:22" } } };
+      await refused("something else on port");
+      expect(asked("serve")).toEqual([]);
+      expect(await store((s) => s.read())).toEqual({ level: "me", origin: null });
+    });
+
+    it("stays closed when Tailscale fails, and closes all the same when it keeps the address", async () => {
+      ts.stuck = true;
+      expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(1);
+      expect(says()).toContain("error: not now");
+      expect((await store((s) => s.read())).level).toBe("me");
+      ts.stuck = false;
+      await run("access", "phone", "--name", "Alice", "--apply");
+      ts.stuck = true;
+      expect(await run("access", "me", "--apply")).toBe(0);
+      expect((await store((s) => s.read())).level).toBe("me");
+      expect(says()).toContain(`tailscale serve --https=${port} off`);
+    });
+
+    it("takes the address back however the app was closed, and reads the setting with a Tailscale that says nothing", async () => {
+      await run("access", "phone", "--name", "Alice", "--apply");
+      await store((s) => s.close());
+      expect(await run("access", "me")).toBe(0);
+      expect(ts.serve).toEqual(mine());
+      expect(await run("access", "me", "--apply")).toBe(0);
+      expect(ts.serve).toEqual({});
+      await run("access", "phone", "--apply");
+      await run("access", "internet", "--at", AT, "--apply");
+      expect(await run("access", "me", "--apply")).toBe(0);
+      expect(ts.serve).toEqual({});
+      await run("access", "phone", "--apply");
+      // Funnel to something else is not the app's affair.
+      ts.serve = { ...mine(), Web: { ...mine().Web, [`${NAME}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" }, "/x": { Proxy: `http://192.0.2.4:${port}` } } } }, AllowFunnel: { [`${NAME}:443`]: true } };
+      lines.length = 0;
+      await run("access");
+      expect(says()).toContain("to your private network alone");
+      // Closed with a Funnel still leading here: the app's own entry goes, and the Funnel is said.
+      ts.serve = { TCP: { ...mine().TCP, 443: { TCPForward: `127.0.0.1:${port}` } }, Web: mine().Web, AllowFunnel: { [`${NAME}:443`]: true } };
+      ts.asked = [];
+      expect(await run("access", "me", "--apply")).toBe(0);
+      expect(asked("serve")).toEqual([`serve --https=${port} off`]);
+      expect(says()).toContain("Close it: tailscale funnel --tcp=443 off");
+      ts.serve = { ...mine(), AllowFunnel: { [`${NAME}:${port}`]: true } };
+      ts.asked = [];
+      await run("access", "me", "--apply");
+      expect(asked("serve")).toEqual([]);
+      expect(says()).toContain(`Close it: tailscale funnel --https=${port} off`);
+      ts.serve = {};
+      await run("access", "phone", "--apply");
+      const real = options.exec!;
+      options.exec = (c, a, o) => (c === "tailscale" ? Promise.resolve({ code: 1, out: "failed to connect", err: "", timedOut: false }) : real(c, a, o));
+      expect(await run("access")).toBe(0);
+      expect(says()).toContain("Tailscale does not say whether it carries");
+      expect(await run("access", "me", "--apply")).toBe(0);
+      expect(says()).toContain("Tailscale does not say whether it still carries");
+    });
+
+    it("says that another address leaves the former passkeys behind", async () => {
+      await run("access", "private", "--at", AT, "--name", "Alice", "--apply");
+      lines.length = 0;
+      await run("access", "phone", "--apply");
+      expect(says()).toContain(`the address changes, from ${AT}`);
+      expect((await store((s) => s.read())).origin).toBe(`https://${NAME}:${port}`);
+    });
+
+    describe("on a network whose own server gives no certificate", () => {
+      const OWN = "pc.home.example";
+      let leads: Record<string, string[]>;
+      beforeEach(() => {
+        vi.stubEnv("BRAIN_TLS_DIR", join(work, "tls"));
+        Object.assign(ts, { suffix: "home.example", certs: null });
+        leads = { [OWN]: ["100.64.0.1"] };
+        options.resolve = async (name) => leads[name] ?? [];
+      });
+      afterEach(() => vi.unstubAllEnvs());
+
+      it("opens by the app's own https door, at the certificate's name; closing takes it back", async () => {
+        putCertificate(join(work, "tls"), makeCertificate(["*.home.example", "elsewhere.example", OWN]));
+        expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(0);
+        expect(await store((s) => s.read())).toEqual({ level: "private", origin: `https://${OWN}:${port}` });
+        expect(ts.serve).toEqual(byDoor());
+        expect(says()).toContain("its certificate ends on 20");
+        expect(says()).not.toContain("without its https door");
+        await run("access");
+        expect(says()).toContain("to your private network alone");
+        ts.stuck = true;
+        await run("access", "me", "--apply");
+        expect(says()).toContain(`By hand: tailscale serve --tcp=${port} off`);
+        ts.stuck = false;
+        await run("access", "phone", "--apply");
+        expect(await run("access", "me", "--apply")).toBe(0);
+        expect(ts.serve).toEqual({});
+      });
+
+      it("goes from one way to the other", async () => {
+        putCertificate(join(work, "tls"), makeCertificate([OWN]));
+        await run("access", "phone", "--name", "Alice", "--apply");
+        ts.certs = [NAME];
+        expect(await run("access", "phone", "--apply")).toBe(0);
+        expect(ts.serve).toEqual(mine());
+        expect((await store((s) => s.read())).origin).toBe(`https://${NAME}:${port}`);
+      });
+
+      it("says when the running app has no door yet", async () => {
+        putCertificate(join(work, "tls"), makeCertificate([OWN]));
+        expect(await run("open", "--no-window")).toBe(0);
+        expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(0);
+        expect(says()).toContain("the app runs without its https door");
+        const door = createServer().listen(doorPort(port), "127.0.0.1");
+        lines.length = 0;
+        expect(await run("access", "phone", "--apply")).toBe(0);
+        expect(says()).not.toContain("without its https door");
+        await new Promise((ok) => door.close(ok));
+        await run("stop");
+      });
+
+      it("refuses a certificate that ended or whose name leads elsewhere, and a plain port given to the network", async () => {
+        const refused = async (word: string) => {
+          lines.length = 0;
+          expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(2);
+          expect(says()).toContain(word);
+        };
+        putCertificate(join(work, "tls"), makeCertificate([OWN], -1));
+        await refused("ended on 20");
+        putCertificate(join(work, "tls"), makeCertificate([OWN]));
+        for (const to of [[], ["203.0.113.4"], ["100.64.0.1", "203.0.113.4"]]) {
+          leads[OWN] = to;
+          await refused("does not lead to this computer's private address (100.64.0.1)");
+        }
+        putCertificate(join(work, "tls"), makeCertificate(["*.home.example"]));
+        await refused("is for no whole name");
+        leads[OWN] = ["100.64.0.1"];
+        putCertificate(join(work, "tls"), makeCertificate([OWN]));
+        for (const to of [{ TCPForward: `127.0.0.1:${port}` }, { TCPForward: `127.0.0.1:${doorPort(port)}` }]) {
+          ts.serve = { TCP: { [port]: to } };
+          await refused("something else on port");
+        }
+        ts.serve = { ...byDoor(), AllowFunnel: { [`${OWN}:${port}`]: true } };
+        await refused("whole internet");
+        expect(asked("serve")).toEqual([]);
+        expect((await store((s) => s.read())).level).toBe("me");
+      });
+
+      it("asks the system where a name leads, when nobody says it", async () => {
+        putCertificate(join(work, "tls"), makeCertificate(["nowhere.invalid"]));
+        delete options.resolve;
+        expect(await run("access", "phone", "--name", "Alice")).toBe(2);
+        expect(says()).toContain("nowhere.invalid, which does not lead to this computer");
+      });
+    });
+
+    it("finds the command in the installer's folder when the terminal does not know it", async () => {
+      const real = options.exec!;
+      const seen: string[] = [];
+      options.exec = (command, args, o) => {
+        if (command === "tailscale") return Promise.resolve({ code: -1, out: "", err: "ENOENT", timedOut: false });
+        if (command.endsWith("tailscale.exe")) { seen.push(command); return real("tailscale", args, o); }
+        return exec(command, args, o);
+      };
+      options.platform = "win32";
+      expect(await run("access", "phone", "--name", "Alice")).toBe(0);
+      expect(seen[0]).toBe("C:\\Program Files\\Tailscale\\tailscale.exe");
+    });
   });
 
   it("the data's own user id is kit.json's", () => {
