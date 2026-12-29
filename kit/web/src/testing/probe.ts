@@ -346,8 +346,11 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await sleep(100);
       }
     };
+    // The answer to « go to about:blank » comes before the page has gone, one that asks first above all, and a navigation asked meanwhile is never answered.
+    const emptied = async () => { for (const t0 = Date.now(); Date.now() - t0 < 5000 && !(await ev("location.href === 'about:blank'").catch(() => false));) await sleep(20); };
     const load = async (): Promise<Unit[]> => {
       await s("Page.navigate", { url: "about:blank" });
+      await emptied();
       // A first visit each time: what a click before stored (a group left open, a view chosen) is cleared.
       // Through the page's own session, so the page's context is the one cleared (the browser's session clears the
       // default context's).
@@ -457,8 +460,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
             asked = false;
             await s("Runtime.evaluate", { expression: "1", userGesture: true });
             await s("Page.navigate", { url: "about:blank" });
-            // the answer comes before the page has gone, and a navigation asked meanwhile is never answered
-            for (const t0 = Date.now(); Date.now() - t0 < 5000 && !(await ev("location.href === 'about:blank'").catch(() => false));) await sleep(50);
+            await emptied();
             return asked;
           },
           here: async () => { const now = await where(); return now === "same" || now === "again"; }, onStart: (found) => { row.slow = found; hooks.started?.(row); } });

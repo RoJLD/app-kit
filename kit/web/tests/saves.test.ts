@@ -32,6 +32,20 @@ describe("a page's changes", () => {
     expect(saves.waiting()).toBe(0);
   });
 
+  it("tell a failure no one looked at to the page, as the bare call does", async () => {
+    const { saves } = made(), told: string[] = [], hear = (e: unknown) => { told.push((e as Error).message); };
+    const others = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection").on("unhandledRejection", hear);
+    try {
+      void saves.run(() => Promise.reject(new Error("run")));
+      void saves.track(Promise.reject(new Error("track")));
+      saves.run(() => Promise.reject(new Error("caught"))).catch(() => {});
+      await turn(); await turn();
+    } finally { process.removeListener("unhandledRejection", hear); for (const l of others) process.on("unhandledRejection", l); }
+    expect(told.sort()).toEqual(["run", "track"]);
+    expect(saves.waiting()).toBe(0);
+  });
+
   it("have the browser ask before the page is closed, while one waits and no longer", async () => {
     const { page, saves } = made(), one = held<void>(), other = held<void>();
     expect(asks(page)).toBe(false);

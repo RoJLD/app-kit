@@ -127,7 +127,7 @@ export function fillAll(scope?: string, round = 0, gapMs = 50): string {
     else if (e.type === 'number') {
       // a number of the field's own range that no other field holds, as far as the range allows
       const step = Number(e.step) || 1, min = e.min === '' ? 0 : Number(e.min), max = e.max === '' ? Infinity : Number(e.max);
-      let v = min + step * (30 + n + round); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v = v - step >= min ? v - step : v + step <= max ? v + step : v;
+      let v = min + step * (30 + n + round % 40); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v = v - step >= min ? v - step : v + step <= max ? v + step : v;
       v = Number(v.toFixed(9)); // 4.3 and not 4.300000000000001, which an app rightly gives back as 4.3
       set(e, 'value', String(v));
     } else {

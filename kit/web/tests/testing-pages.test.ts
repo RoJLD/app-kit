@@ -257,6 +257,17 @@ main.onchange = async (e) => { v = await post({ ...v, name: e.target.value }); d
     expect([late, sent]).toEqual([[], []]);
   }, 300_000);
 
+  live("does not take what another page saved for what this one lost, and says so when a page could not be tried", async () => {
+    const list = `const draw = () => { main.innerHTML = '<input id="add" aria-label="add"><button id="water">Water</button><ul>' + v.list.map((x) => "<li>" + x + "</li>").join("") + "</ul>"; };
+main.onchange = async (e) => { v = await post({ add: e.target.value }); draw(); };
+main.onclick = async (e) => { if (e.target.id === "water") { v = await post(location.pathname === "/b" ? { ...v, watered: 1 } : { watered: 1 }); draw(); } };`;
+    const [both, gone] = await Promise.all([slowly(list, { pages: ["/", "/b"] }),
+      slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '">'; }; main.onchange = async (e) => { await post({ name: e.target.value }); };
+main.oninput = () => { location.href = "/elsewhere?" + Math.random(); };`)]);
+    expect(both).toEqual(['/b: on a slow server, what is typed in #add just after a click on "Water" is not saved']);
+    expect(gone).toEqual(["/: nothing was tried on a slow server: once its fields are filled, the page goes elsewhere or never stops sending"]);
+  }, 300_000);
+
   live("says so when the app answers from another process, that nothing slows", async () => {
     const root = garden(), dir = join(root, "src", "node");
     writeFileSync(join(dir, "real.ts"), readFileSync(join(dir, "server.ts"), "utf8"));

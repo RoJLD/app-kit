@@ -6,7 +6,7 @@
 // answers at once. What the calm gestures leave saved, or shown, and the hurried ones do not, is lost. So the app says
 // nothing of what it saves: a form's field, a filter and a button that rightly changes a value are the same both ways.
 // A loss is said once seen in three hurried runs and in none of three calm ones, mixed. One that cannot be played again (its
-// button works once) is said as such (once).
+// button works once) is said as such (once), for a field that saves by itself: a form's text may go with such a button.
 //
 // First the fields alone, one after the other. Then, for each distinct button of the page, two orders: the fields filled then
 // the button at once, the button then the fields at once. With `leaves`, also: the fields filled, then the page closed at once; one that asks before it is left
@@ -29,6 +29,8 @@ export interface Slow {
   lost: { button: string; order: Order; fields: string[]; shown?: true; once?: true }[];
   skipped: string[];
   untried?: string[];
+  /** Not even its fields alone could be tried. */
+  still?: true;
   partial?: string;
 }
 interface Pass {
@@ -63,6 +65,8 @@ const SILENT_MS = 800;
 const ANSWERS_MS = 30_000;
 /** Between two fields filled calmly: on a server that answers at once, each is saved and drawn before the next, a busy machine apart. */
 const CALM_MS = 300;
+// Never the same text twice, from one page to the next either: what another page saved, shown in a list here, would count as saved.
+let round = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The fields that the calm runs keep and the hurried ones lose, `shown` for those that no run saves. */
@@ -83,7 +87,6 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
   const out: Slow = { fields, clicked: 0, lost: [], skipped: buttons.filter((b) => b.givesUp).map((b) => b.text) };
   onStart?.(out);
   if (!fields) return out;
-  let round = 0;
 
   /** Waits until the page has nothing left to send for `silentMs`. False when an answer never came. */
   const quiet = async (silentMs = SILENT_MS) => {
@@ -106,7 +109,7 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
     const drawn = new Map<string, string | boolean>(await ev(valuesNow(scope)));
     sent.length = 0;
     await slow(hurried ? slowMs : 0);
-    const fill = async (): Promise<Filled[]> => { await ev(fillAll(scope, round++, hurried ? undefined : CALM_MS)); if (!hurried) { await quiet(); await rest(); } return ev("window.__hubTyped"); };
+    const fill = async (): Promise<Filled[]> => { await ev(fillAll(scope, round++, hurried ? undefined : CALM_MS)); if (!hurried) { await quiet(); await rest(); } const typed = await ev("window.__hubTyped"); if (!typed) throw new Error("another page"); return typed; };
     const click = async () => (await ev(pick(scope, button!.action, button!.path))) && (await hit());
     let typed: Filled[] = [];
     try {
@@ -144,9 +147,10 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
     for (const hurry of [false, false, true, false, true]) {
       const next = await run(b, order, hurry);
       if (!next) {
-        // seen gone from the page, or not kept though it saves by itself: said, for want of a second look
-        const fields = [...new Set(doubt.filter(([key, f]) => alone?.get(key)?.stored || !f.shown).map(([, f]) => f.name))].filter((n) => !calm.length || found.stored.includes(n) || found.shown.includes(n));
-        if (fields.length) out.lost.push({ button: b?.text ?? "", order, fields, once: true, ...(fields.every((n) => doubt.some(([key, f]) => f.name === n && !alone?.get(key)?.stored)) ? { shown: true as const } : {}) });
+        // Not kept though it saves by itself: said, for want of a second look. A form's text that goes with a button that
+        // works once is how a form ends.
+        const fields = [...new Set(doubt.filter(([key]) => alone?.get(key)?.stored).map(([, f]) => f.name))].filter((n) => !calm.length || found.stored.includes(n));
+        if (fields.length) out.lost.push({ button: b?.text ?? "", order, fields, once: true });
         return true;
       }
       (hurry ? hurried : calm).push(next);
@@ -162,7 +166,7 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
   try {
     // what each field saves by itself: those of a form save nothing, and are not to be tried calmly at each button
     const alone = await run(null, "typed", false);
-    await tryOne(null, "typed", alone);
+    if (!(await tryOne(null, "typed", alone)) && !alone) out.still = true;
     for (const l of out.lost) for (const name of l.fields) known.add(name);
     if (leaves) await tryOne(null, "leaves", alone);
     for (const b of buttons.filter((x) => !x.givesUp)) {

@@ -45,8 +45,8 @@ export function createSaves({ window: page = globalThis.window } = {}) {
     const change = Promise.resolve(sent);
     if (!count) page.addEventListener("beforeunload", ask);
     count += 1;
-    change.then(over, over);
-    return change;
+    // the promise given back is the one that fails: a failure no one looks at is still told to the page's own error handler
+    return change.then((v) => { over(); return v; }, (e) => { over(); throw e; });
   }
 
   return {

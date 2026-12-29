@@ -260,8 +260,9 @@ export default workerEntry({
 fills the fields one after the other, then, for each distinct button, fills them and clicks at once, and clicks and fills them at once, on
 a server that takes half a second over a change (`slow: 1500` for another time). It loads the page again and looks for what was typed.
 Where something is missing, it plays the same gestures calmly on a server that answers at once: only what the calm gestures keep and the
-hurried ones lose, three times each, is a line. So the test says nothing of what the app saves by itself. A loss whose gestures cannot be
-made again is a line that says so.
+hurried ones lose, three times each, is a line. So the test says nothing of what the app saves by itself. A field that saves by itself and
+lost what was typed once, by gestures that cannot be made again, is a line that says so; where that button ends the thing on purpose
+(« Finish », « Delete »), name it in the page's `resets`, which this pass leaves alone too.
 
 - `on a slow server, what is typed in #pot just before a click on "Water" is not saved`: a change was worked out from what the page held
   before the last answer, or arrived before the one it follows. Make the page's changes wait for each other: `createSaves()`, below.

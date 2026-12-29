@@ -304,6 +304,8 @@ async function startOnce(app: AppStart): Promise<Started> {
   }
 }
 
+/** The first of a page's many fields, and how many more. */
+const some = (names: readonly string[]) => (names.length > 8 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
 /** A page's row as lines: what stopped it, what a click emptied, and what does nothing when asked. */
 export function linesOf(row: PageRow, clicks = false): string[] {
   const at = row.label, t = row.typing, slow = row.slow;
@@ -316,9 +318,9 @@ export function linesOf(row: PageRow, clicks = false): string[] {
     ...(slow?.lost ?? []).map((l) => {
       const when = l.order === "typed" ? "" : l.order === "leaves" ? " when the page is closed at once" : ` just ${l.order} a click on "${l.button}"`;
       const gone = l.shown ? "goes from the page" : "is not saved";
-      return `${at}: on a slow server, what is typed in ${l.fields.join(", ")}${when} ${gone}${l.once ? ", or so it seemed once: the same gestures could not be made again" : ""}`;
+      return `${at}: on a slow server, what is typed in ${some(l.fields)}${when} ${gone}${l.once ? ", or so it seemed once: the same gestures could not be made again" : ""}`;
     }),
-    ...(slow && !slow.clicked && slow.untried?.length ? [`${at}: nothing was tried on a slow server: once its fields are filled, ${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or the page never stops sending`] : []),
+    ...(slow && !slow.clicked && (slow.still || slow.untried?.length) ? [`${at}: nothing was tried on a slow server: once its fields are filled, ${slow.untried?.length ? `${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or ` : ""}the page goes elsewhere or never stops sending`] : []),
     ...(slow?.partial ? [`${at}: ${slow.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
     ...(clicks ? row.dead.map((k) => `${at}: a click on ${k.kind} does nothing (${k.path})`) : []),
