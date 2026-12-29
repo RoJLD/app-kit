@@ -27,6 +27,7 @@ it("files.global.js gives an artifact its files", async () => {
   const files = page.HubFiles.createFiles({ places: [page.HubFiles.artifactFiles({ claude: { use: async () => ({ upload: async () => ({ id: "a", contentType: "image/png", sizeBytes: 1 }) }) } })] });
   expect(await files.ready).toBe(true);
   expect(await files.add({ type: "image/png", name: "x.png" })).toMatchObject({ id: "a", name: "x.png" });
+  await expect(page.HubFiles.smallPicture({ name: "x.heic" }, { window: { createImageBitmap: async () => { throw new TypeError(); } } })).rejects.toMatchObject({ code: "unread" });
 });
 
 it("the devkit for such a page calls no database, and still parses", () => {

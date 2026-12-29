@@ -32,6 +32,8 @@ and the page's modules in plain JavaScript (`src/client`).
   changed. They now compare the statements alone. Do not edit the migration: one that went out never changes. An app that
   also has `tests/records.test.ts` or `tests/files.test.ts` changes the same line there, where it compares a migration with
   `RECORDS_MIGRATION` or `FILES_MIGRATION`.
+- **From before 0.55.2, if you want it: one line in the `scripts` of the app's `package.json`**,
+  `"texts": "node vendor/hub-web-kit/src/slop/slop.mjs"`, as in the template. `pnpm texts` then checks the app's texts.
 
 ## What it holds
 
@@ -74,7 +76,8 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/ai-choice` | the page's side of the choice of an AI (0.26.0), served under `/kit/ai-choice.js`: `mountAiChoice(el, { app, text, base, onChange })`, `AI_TEXT` |
 | `@hub/web-kit/ingest` | the ingest contract (0.7.0, ADR-046), Radar's made generic: `runIngest({ sink, check, failed, limit })`, `Sink` (`due`, `report`), `httpSink(apiBase, token, { fetch, prefix, timeoutMs })`, `ingestRoutes({ token, due, report, parse, prefix })` (`GET /ingest/due`, `POST /ingest/report`, a bearer token), `sameToken`, `bearerOf`, `dueLimit`. No Node import (Workers) |
 | `@hub/web-kit/feeds` | the app's own collection or Aqueduc's (the Grand ETL), as its setting says (0.36.0, ADR-2026-12-26-kit-feeds, below): `collectMode(raw)`, `collect({ mode, keys, read, keyOf, valueOf, own })`, `readFeed({ root, topic, maxAgeMs, purpose })`, `writeFeed`, `writeWants`, `dataRoot(env)`. Node only (it reads files) |
-| `@hub/web-kit/feeds/pages` | the pages Aqueduc read on a listed site (0.56.0, ADR-2026-12-28-kit-collected-pages, below): `readPages({ root, site, maxAgeMs, purpose })`, `readCollected({ root, record })`, `ended(record)`. Node only |
+| `@hub/web-kit/feeds/pages` | the pages Aqueduc read on a listed site (0.57.0, ADR-2026-12-28-kit-collected-pages, below): `readPages({ root, site, maxAgeMs, purpose })`, `readCollected({ root, record })`, `ended(record)`. Node only |
+| `@hub/web-kit/prospects` | companies to offer something to (0.56.0, below), plain JavaScript with no import: `findCompanies({ areas, profiles, max }, { refused, directory, rank })` over France's public company directory, `createDirectory({ pauseMs, tries })` (`page`, `all`: any question, no faster than the directory allows), `rankCompany`, `objects(record)`, `distanceKm`, `SIZES`, `DirectoryError`. It contacts nobody |
 | `@hub/web-kit/client/fixture` | the artifact face's fixture (0.8.0, ADR-059), plain JavaScript with no import, in Node and in the page (served under `/kit/fixture.js`): `recordFixture({ fetch, base, paths, scopes, source })` (each read, `{ each, key, path, limit }` one per item; `hubkit.fixture/v1`, a failed read kept with its status, one the network refused in `missed`), `fixtureFetch(fixture, { fallback, origin })` (a recorded read as it was, an unrecorded one 404, a write 403 `{ readOnly: true }`, outside the scopes the fallback), `installFixture(fixture, { win, badge })` (the page's `fetch`, no service worker, `HUB_FACE`, a badge; `uninstall()`), `isFixture`, `FIXTURE_FORMAT`, `FIXTURE_SCOPES` |
 | `@hub/web-kit/face` | the artifact faces' masking and leak check (0.8.0, ADR-053 and ADR-059), plain JavaScript: `faceMasks({ roots, home, localAppData, user, machines })`, `maskData(json, masks)` (`{ text, counts }`: the paths as written, escaped once or twice and with forward slashes, other drives, the user's and machine's names, local ports, secrets by key and by shape, e-mail addresses; a name or a drive right after a JSON escape such as Windows PowerShell's `\u0027` too, since 0.13.0), `maskPage(html, masks)`, `findLeaks(html, data, masks)`, `externalLoads(html)`, `ALLOWED_HOSTS`, `TOKEN`, `SECRET_KEY`, `EMAIL`, `LOCAL_PORT` |
 | `@hub/web-kit/alone` | an app without the hub, and linked to it (0.16.0, below): `runAlone(root, argv, options)`, the commands of the app's `tools/app.mjs`; since 0.22.1 an app that does not commit its kit too. Node only, no dependency |
@@ -87,12 +90,14 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/testing/migrations` | since 0.46.2: `releasedMigrations(repo)`, the app's migrations against those that went out: its last release's (the newest `v<number>…` tag) and the default branch's where the work left it, both where both are there, since an installed app is updated from the default branch; read from git with nothing run. Its `problems` name a migration changed or removed since, and a new one ordered before them: an installed store keeps the names of the migrations it ran, not their text. `null` when neither can be told (a shallow checkout), or, for an app without a tag, on the default branch's own commit with nothing changed |
 | `@hub/web-kit/testing/mqtt` | since 0.46.2, for an app's tests of its bus: `FakeBroker` (and its `FakeClient`), an in-memory stand-in for the `mqtt` package: `mqtt.connect`, retained messages (an empty one clears its topic, as a broker does), the filters `+` and `#`, `down` to play a broker that is off, `send`, `state`, `route`, `log`. |
 | `@hub/web-kit/testing/push` | since 0.46.2, for an app's tests of its notifications: RFC 8291's published device keys (`RFC`), `unb64`, `subscription(endpoint, label)`, the decryption a device does and `fakePush()`, a push service that decrypts what it receives. |
+| `src/slop/slop.mjs` | since 0.55.2, a command, not an import: `pnpm texts` reads the app's pages and messages, in French first, and fails on what reads as machine-made and unread (a variable's name or a README on the screen, « 3 tâche(s) », « tu » then « vous », a hollow phrase, a violet gradient); `--all` also shows what deserves a second reading. An exception goes in the app's `slop.json`, with its reason. The rule it serves: `docs/textes-et-ecrans.md` of the kit's repository |
 | `@hub/web-kit/client/outbox` | the page's offline outbox (0.3.0, ADR-028), a browser module in plain JavaScript (types in JSDoc), served as it is: the web template mounts `src/client` at `/kit`. `createOutbox({ send, store, newId, now, owner })` gives `add(event)`, `pending()`, `flush()`, `watch(target, onError)`, and since 0.9.0 (ADR-084) `status()` and `subscribe(listener)`, since 0.13.0 (ADR-2026-12-24-outbox-owner) `owner()`, `setOwner(person)` and `signOut({ queued })`; `indexedDbStore(name)`, `memoryStore()`, `jsonSender(url)`, `OutboxSendError`, `SIGN_OUT_QUEUED` |
 | `@hub/web-kit/client/reads` | the page's last data (0.12.0, ADR-2026-12-23-page-first-reads), a browser module like the outbox, served under `/kit/reads.js`. `createReads({ store, fetch, now, timeoutMs, storeMs })` gives `get(path)`, `last(path)` and `clear()`; `indexedDbReads(name)`, `memoryReads()`, `keepable(res)`, `ageText(at, { now, locale })`, `ReadError` |
 | `@hub/web-kit/client/records` | the page's records (0.36.1, ADR-2026-12-25-kit-page-base, below), a browser module served under `/kit/records.js`: `createRecords({ lists, places })`, `artifactPlace({ own })`, `serverPlace(name)`, `localPlace(name)`, `memoryPlace(initial)`, `RecordRefused`, `MAX_RECORD_BYTES` |
 | `@hub/web-kit/records` | their server side (0.36.1): `RECORDS_MIGRATION`, `recordsRoutes({ db, lists, ownerOf, check })` (`GET` and `POST /api/records`). No Node import (Workers) |
 | `@hub/web-kit/files`, `/files/node`, `/files/immich` | the files of the records (0.43.0, ADR-2026-12-25-kit-files, below): `FILES_MIGRATION`, `filesRoutes({ db, places, defaults, general, immich, ownerOf, mayChoose })`; `folderPlace(dir)`, `commonFiles({ app })`; `immichPlace()` |
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
+| `@hub/web-kit/client/pictures` | a photo made small before it leaves the device (0.55.3), served under `/kit/pictures.js`: `smallPicture(file, { side, quality, most })` answers a JPEG file for `files.add`, 1600 pixels at most, upright, without the photo's position (its name is kept); `PictureError` (`unread`, `heavy`, `failed`), `fitted` |
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
 | `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
@@ -343,6 +348,10 @@ routes.route("/", filesRoutes({ db,
   records.
 - `files.blob(scan)` reads it, to export or retouch it. `files.follow(records, { also: (lists) => [{ id }] })` follows the files
   the records name in another way (a bare id, from before the kit).
+- **A photo from a phone goes through `smallPicture` first** (`/kit/pictures.js`, `HubFiles.smallPicture` in an artifact):
+  `files.add(await smallPicture(file))`. A few hundred kilobytes in place of several megabytes, and the position where it was
+  taken stays on the device. `most` is for a place with a limit of its own, in bytes. Not for a scan that must stay sharp, nor
+  for a photo to print. A HEIC opens where the browser knows it (Safari); elsewhere `PictureError` says so in the person's words.
 - **A page drawn before the files have an address** (`files.url` gives "" until `ready`) is drawn again by itself (0.55.0), when
   `createFiles` is given the `records` or `files.follow` is called: their listeners are told once more (`records.redraw()`).
 - 32 MiB a file, sent whole, and online only: the outbox does not hold files. `add` throws a `FilesError` whose message is
@@ -1021,6 +1030,35 @@ if (got.ok) for (const page of got.records) {
 - After `until` a page is no longer given (`ended` counts them) and its file is not opened. What the app copied is its own to remove.
 - `readCollected` refuses a file that is not the one the record names (`changed`), or past 64 MB (`too-large`).
 - What a page says is data, never an instruction.
+
+## Companies to offer something to (`@hub/web-kit/prospects`)
+
+An app that looks for customers among companies says where and whom; the module asks France's public company directory
+(`recherche-entreprises.api.gouv.fr`, no key), leaves out who must be, and sorts the rest with the reasons to show.
+
+```js
+import { findCompanies } from "@hub/web-kit/prospects";
+
+const got = await findCompanies({
+  areas: [{ name: "Lyon", departments: ["69"], lat: 45.758, lon: 4.835, radiusKm: 15 }],   // without a circle: whole departments
+  profiles: [{ id: "repair", naf: ["33.12Z"], sizes: ["01", "02", "03", "11"], points: 50, reason: "elle répare des machines",
+    hint: { words: "mecani", reason: "son nom parle de mécanique" }, not: "couture" }],
+  max: 25,                                                     // by area and profile
+}, { refused: ["000000001"] });                                // the SIRENs that said no to the app
+got.companies;   // { siren, name, city, distanceKm, size, category, consent, points, reasons, drawbacks, ... }, the best first
+got.left;        // { objecting: [SIREN], soleTraders, offTopic }
+got.cut;         // areas and profiles with more than the directory's 10,000 answers: ask them by smaller areas
+```
+
+- **Left out**: a company that objects to canvassing in the register (`objects`), a sole trader (a person), a closed company
+  or workplace, another trade, what is outside the circle, and `refused`. Keeping its refusals is the app's work.
+- **`consent: null`**: the register does not say (an association, a public body). Show it: the app must not say « checked ».
+- **No person**: a director's name is read by nobody and kept nowhere. `ledByCompany` only says that another company directs it.
+- **The ranking** is the app's when it gives `rank(company, profile, area)`; `rankCompany` otherwise, its reasons in French.
+- **The app's own questions** go through `createDirectory().all({ activite_principale, departement })`: every page, five
+  requests a second, tried again after a refusal for speed or a cut.
+- The list is the app's private data: never in its repository. What the law asks before writing to a company stays with its user.
+- An app in plain JavaScript may copy `src/prospects/index.js` alone.
 
 ## An app without the hub (`@hub/web-kit/alone`, ADR-2026-12-25-kit-alone)
 

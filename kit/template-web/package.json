@@ -18,6 +18,7 @@
     "coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "texts": "node vendor/hub-web-kit/src/slop/slop.mjs",
     "audit": "pnpm audit --prod"
   },
   "devEngines": {
