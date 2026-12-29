@@ -139,8 +139,9 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
     const first = await run(b, order, true);
     if (!first) return false;
     if (!first.size) return order === "leaves"; // (the page asked first), or no field was filled
-    // Still on the page and not kept: a form's field, unless it saves by itself or something was sent.
-    const doubt = [...first].filter(([key, f]) => !f.stored && !known.has(f.name) && (!f.shown || sentAny || !alone || alone.get(key)?.stored));
+    // Still on the page and not kept: a form's field, unless it saves by itself or something was sent. A page closed takes its
+    // forms' text with it at any speed: only what saves by itself counts then.
+    const doubt = [...first].filter(([key, f]) => !f.stored && !known.has(f.name) && (alone?.get(key)?.stored || (order !== "leaves" && (!f.shown || sentAny || !alone))));
     if (!doubt.length) return true;
     const hurried = [first], calm: Run[] = [];
     let found = { stored: [] as string[], shown: [] as string[] };
@@ -155,7 +156,7 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
       }
       (hurry ? hurried : calm).push(next);
       found = lostBetween(hurried, calm);
-      for (const kind of ["stored", "shown"] as const) found[kind] = found[kind].filter((n) => !known.has(n));
+      for (const kind of ["stored", "shown"] as const) found[kind] = found[kind].filter((n) => !known.has(n) && (kind === "stored" || order !== "leaves"));
       if (!found.stored.length && !found.shown.length) return true;
     }
     if (found.stored.length) out.lost.push({ button: b?.text ?? "", order, fields: found.stored });

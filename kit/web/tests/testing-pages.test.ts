@@ -236,7 +236,9 @@ main.onclick = async (e) => { if (e.target.id === "go") { const f = document.get
 
   live("closes the page at once when asked to: the changes still waiting are lost, unless the page asks first", async () => {
     const guard = "let busy = 0; window.addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });";
-    const [silent, asks] = await Promise.all([slowly(QUEUE, { leaves: true }), slowly(`${guard} ${QUEUE.replace("turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); });", "busy++; turn = turn.then(async () => { v = await post({ ...v, ...change }); busy--; draw(); });")}`, { leaves: true })]);
+    // a form that nothing saves yet stands beside: closed, the page takes its text at any speed
+    const beside = `main.insertAdjacentHTML("afterend", '<input id="note" aria-label="note">'); ${QUEUE}`;
+    const [silent, asks] = await Promise.all([slowly(beside, { leaves: true }), slowly(`${guard} ${QUEUE.replace("turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); });", "busy++; turn = turn.then(async () => { v = await post({ ...v, ...change }); busy--; draw(); });")}`, { leaves: true })]);
     expect(silent).toEqual(["/: on a slow server, what is typed in #pot when the page is closed at once is not saved"]);
     expect(asks).toEqual([]);
   }, 300_000);
