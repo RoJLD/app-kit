@@ -25,8 +25,8 @@
 /* ---- Room for the floating pieces (kit 0.83.0, ADR-2026-12-26-kit-floating-room): the page ends clear of the status
    chip and of the devkit's bar, both fixed at its bottom, so its last line and a control reached with Tab are never
    under them. On html, since an app often sets its body's padding. --ui-float-room is the room (the bar's 44 px and
-   its two margins), none while neither piece shows: an app whose page does not scroll sets it to 0px on :root
-   and keeps the space in the box that scrolls. A piece moved to the top (data-float-chip and
+   its two margins), none while neither piece shows: an app whose page does not scroll sets it to 0px on :root,
+   --ui-float-room-top too, and keeps the space in the box that scrolls. A piece moved to the top (data-float-chip and
    data-float-bar, written by the devkit) takes its room there, --ui-float-room-top, and leaves the bottom's; the
    chip's is kept before it is mounted, so that the page does not jump. */
 :where(html:has(.ui-status):not([data-float-chip^="t"]), html:has(.hk-bar:not([hidden])):not([data-float-bar^="t"])) { --ui-float-room: calc(44px + 2 * var(--ui-space-4)); }
