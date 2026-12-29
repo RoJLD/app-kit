@@ -655,6 +655,369 @@ describe("the app's server", () => {
     third.r.close();
   });
 
+  it("keeps on the device what the server took: a server that stops loses no write, on this page nor the next", async () => {
+    const a = app();
+    const d = a.device();
+    const first = a.page(d);
+    await first.r.ready;
+    await first.r.put("t", { id: "a", name: "old", km: 1 }).saved;
+    first.window.dispatchEvent(new Event("online"));
+    await settle();
+    await first.r.put("t", { ...first.r.get("t", "a")!, name: "new" }).saved;
+    await first.r.put("t", { id: "gone" }).saved;
+    await first.r.remove("t", "gone").saved;
+    a.net.up = false;
+    // The page that is open asks again, and shows what it wrote.
+    first.window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(first.r.all("t")).toEqual([{ id: "a", name: "new", km: 1 }]);
+    first.r.close();
+    // The next page too: its own change goes over the last one, not over the one before.
+    const second = a.page(d);
+    await second.r.ready;
+    expect(second.r.all("t")).toEqual([{ id: "a", name: "new", km: 1 }]);
+    await second.r.put("t", { ...second.r.get("t", "a")!, km: 2 }).saved;
+    a.net.up = true;
+    second.window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(a.raw.prepare("SELECT doc FROM records").all().map((x: any) => JSON.parse(x.doc))).toEqual([{ id: "a", name: "new", km: 2 }]);
+    second.r.close();
+  });
+
+  it("keeps on the device a write sent by a later page, when the server stops right after", async () => {
+    const a = app();
+    const d = a.device();
+    const first = a.page(d);
+    await first.r.ready;
+    a.net.up = false;
+    await first.r.put("t", { id: "a", n: 1 }).saved;
+    first.r.close();
+    a.net.up = true;
+    // The status chip sends what waits; no list is read after it.
+    await first.place.outbox.flush();
+    a.net.up = false;
+    const second = a.page(d);
+    await second.r.ready;
+    expect(second.r.all("t")).toEqual([{ id: "a", n: 1 }]);
+    second.r.close();
+  });
+
+  /** A page of an app with a sign-in, its reads' store as slow as the test wants, and what each person had sent. */
+  function signedInPage(storeSession: () => Promise<unknown> = async () => undefined) {
+    const net = { up: true, who: "ann" as string | null, held: undefined as Promise<void> | undefined, refuse: false };
+    const sent: { as: string | null; owner: unknown; record: unknown; n?: unknown }[] = [];
+    const store = memoryReads();
+    const outbox = createOutbox({
+      owner: "ann",
+      send: async (events) => {
+        await net.held;
+        if (!net.up) throw new TypeError("offline");
+        sent.push(...events.map((e) => ({ as: net.who, owner: e.owner, record: e.record, ...((e.doc as any)?.n && { n: (e.doc as any).n }) })));
+        return { results: events.map((e) => ({ id: e.id, status: net.refuse ? "refused" as const : "applied" as const })) };
+      },
+    });
+    const held = { ...store, session: async () => { const now = await store.session(); await storeSession(); return now; } };
+    const reads = createReads({ store: held, fetch: (async () => new Response(JSON.stringify({ lists: { t: [] } }), { headers: { "content-type": "application/json" } })) as typeof globalThis.fetch });
+    return { net, sent, store, outbox, reads };
+  }
+
+  it("sends a write made just before a sign-out for its author, or keeps it for them", async () => {
+    for (const up of [true, false]) {
+      // (the browser's store answers in a later task, never at once)
+      const a = signedInPage(settle);
+      const window = fakeWindow();
+      const r = createRecords({ lists: ["t"], places: [serverPlace("garden", { ...a, window })] });
+      await r.ready;
+      a.net.up = up;
+      r.put("t", { id: "typed" });
+      // The sign-out button's click is the page's next task.
+      await new Promise((next) => setImmediate(next));
+      const left = await a.outbox.signOut();
+      const anns = [{ as: "ann", owner: "ann", record: "typed" }];
+      expect({ sent: a.sent, kept: left.kept }).toEqual(up ? { sent: anns, kept: 0 } : { sent: [], kept: 1 });
+      r.close();
+      a.net.up = true;
+      a.net.who = "ann";
+      await a.outbox.setOwner("ann");
+      await a.outbox.flush();
+      expect(a.sent).toEqual(anns);
+    }
+  });
+
+  it("never sends a write as the next person, however slow the browser's store is", async () => {
+    let answer = () => {};
+    const slow = new Promise<void>((ok) => { answer = ok; });
+    const a = signedInPage(() => slow);
+    const place = serverPlace("garden", { ...a, window: fakeWindow() });
+    a.net.up = false;
+    const writing = place.write({ list: "t", id: "anns", doc: { id: "anns" } });
+    expect(await a.outbox.signOut()).toMatchObject({ sent: 0, kept: 1 });
+    a.net.up = true;
+    a.net.who = "ben";
+    await a.reads.clear();
+    await a.outbox.setOwner("ben");
+    await a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id: "bens" }] } } }, await a.store.session());
+    answer();
+    await writing;
+    await settle();
+    await a.outbox.flush();
+    expect(a.sent).toEqual([]);
+    expect(await a.outbox.status()).toMatchObject({ pending: 0, others: 1 });
+    // Nor puts it in what they see offline.
+    expect((await a.store.get("/api/records"))?.data).toEqual({ lists: { t: [{ id: "bens" }] } });
+  });
+
+  it("keeps the last of two quick writes of one record for its author, when they sign out while the first is on its way", async () => {
+    for (const refuse of [false, true]) {
+      const a = signedInPage(settle);
+      const r = createRecords({ lists: ["t"], places: [serverPlace("garden", { ...a, window: fakeWindow() })] });
+      await r.ready;
+      let answer = () => {};
+      a.net.held = new Promise<void>((ok) => { answer = ok; });
+      a.net.refuse = refuse;
+      r.put("t", { id: "x", n: 1 }).saved.catch(() => undefined);
+      await settle();
+      r.put("t", { id: "x", n: 2 }).saved.catch(() => undefined);
+      await new Promise((next) => setImmediate(next));
+      const leaving = a.outbox.signOut();
+      answer();
+      await leaving;
+      a.net.refuse = false;
+      a.net.who = "ben";
+      await a.outbox.setOwner("ben");
+      await settle();
+      await a.outbox.flush();
+      expect(await a.outbox.pending()).toEqual([]);
+      a.net.who = "ann";
+      await a.outbox.setOwner("ann");
+      await a.outbox.flush();
+      expect(a.sent.map((e) => [e.as, e.owner, e.n])).toEqual([["ann", "ann", 1], ["ann", "ann", 2]]);
+      r.close();
+    }
+  });
+
+  it("asks the server again after a refusal: what the write had covered may be refused too", async () => {
+    const a = signedInPage();
+    await a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id: "x", n: 0 }] } } }, await a.store.session());
+    const place = serverPlace("garden", { ...a, window: fakeWindow() });
+    a.net.up = false;
+    await place.write({ list: "t", id: "x", doc: { id: "x", n: 1 } });
+    a.net.up = true;
+    a.net.refuse = true;
+    await expect(place.write({ list: "t", id: "x", doc: { id: "x", n: 2 } })).rejects.toMatchObject({ name: "RecordRefused" });
+    await settle();
+    // (this server has no record)
+    expect((await a.store.get("/api/records"))?.data).toEqual({ lists: { t: [] } });
+  });
+
+  it("does not put a write in the next person's copy when its answer comes after they signed in", async () => {
+    const a = signedInPage();
+    const keepFor = async (id: string) => a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id }] } } }, await a.store.session());
+    await keepFor("anns");
+    const place = serverPlace("garden", { ...a, window: fakeWindow() });
+    let answer = () => {};
+    a.net.held = new Promise<void>((ok) => { answer = ok; });
+    const writing = place.write({ list: "t", id: "typed", doc: { id: "typed" } });
+    await settle();
+    await a.reads.clear();
+    await keepFor("bens");
+    answer();
+    await writing;
+    await settle();
+    expect((await a.store.get("/api/records"))?.data).toEqual({ lists: { t: [{ id: "bens" }] } });
+  });
+
+  it("puts back in the kept copy what a refused write had covered, without the server, and never over a newer record", async () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const path = "/api/records";
+    const cases = [
+      { doc: { id: "x", n: 2 }, since: undefined, left: [{ id: "x", n: 1 }] },
+      { doc: null, since: undefined, left: [{ id: "x", n: 1 }] },
+      { doc: { id: "x", n: 2 }, since: { id: "x", n: 3 }, left: [{ id: "x", n: 3 }] },
+    ];
+    for (const { doc, since, left } of cases) {
+      const a = signedInPage();
+      await a.store.put({ path, at, data: { lists: { t: [{ id: "x", n: 1 }] } } }, await a.store.session());
+      let answer = () => {};
+      a.net.held = new Promise<void>((ok) => { answer = ok; });
+      a.net.refuse = true;
+      a.reads.get = async () => { throw new TypeError("offline"); };
+      const writing = serverPlace("garden", { ...a, window: fakeWindow() }).write({ list: "t", id: "x", doc });
+      await settle();
+      expect((await a.store.get(path))?.data).toEqual({ lists: { t: doc ? [doc] : [] } });
+      if (since) await a.store.put({ path, at, data: { lists: { t: [since] } } }, await a.store.session());
+      answer();
+      await expect(writing).rejects.toMatchObject({ name: "RecordRefused" });
+      await settle();
+      expect((await a.store.get(path))?.data).toEqual({ lists: { t: left } });
+    }
+  });
+
+  it("does not put a copy brought in by one person in what the next one sees offline", async () => {
+    const a = signedInPage();
+    const kept = async (id: string) => a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id }] } } }, await a.store.session());
+    await kept("anns");
+    let answer = () => {};
+    const asked = new Promise<Response>((ok) => { answer = () => ok(new Response("{}")); });
+    const place = serverPlace("garden", { ...a, window: fakeWindow(), fetch: (() => asked) as typeof globalThis.fetch });
+    let after: unknown;
+    const get = a.reads.get;
+    // What is kept as the replacement ends, before the lists are asked again.
+    a.reads.get = async (path) => { after = (await a.store.get(path))?.data; return get(path); };
+    const replacing = place.replace!({ t: [{ id: "anns-copy" }] }, () => undefined);
+    await settle();
+    await a.reads.clear();
+    await kept("bens");
+    answer();
+    await replacing;
+    expect(after).toEqual({ lists: { t: [{ id: "bens" }] } });
+  });
+
+  for (const engine of ["sqlite", "d1"] as const) {
+    it(`keeps what two devices changed in one record, a field apart (${engine})`, async () => {
+      const a = app({}, engine);
+      const stored = () => a.raw.prepare("SELECT doc FROM records").all().map((x: any) => JSON.parse(x.doc));
+      const one = a.page().r;
+      await one.ready;
+      await one.put("t", { id: "a", name: "old", km: 1, note: "x" }).saved;
+      const device = a.device();
+      const two = a.page(device);
+      await two.r.ready;
+      await one.put("t", { id: "a", name: "new", km: 1 }).saved; // a field taken off too
+      // The second one has not read it yet: its change goes beside, and it shows both at once.
+      await two.r.put("t", { ...two.r.get("t", "a")!, km: 2 }).saved;
+      expect(stored()).toEqual([{ id: "a", name: "new", km: 2 }]);
+      expect(two.r.get("t", "a")).toEqual({ id: "a", name: "new", km: 2 });
+      expect((await two.place.reads.last("/api/records"))!.data).toEqual({ lists: { t: [{ id: "a", name: "new", km: 2 }] } });
+      // The same field: the last one that arrives.
+      await one.put("t", { ...one.get("t", "a")!, name: "one", km: 5 }).saved;
+      await two.r.put("t", { ...two.r.get("t", "a")!, name: "two" }).saved;
+      expect(stored()).toEqual([{ id: "a", name: "two", km: 5 }]);
+      // Several changes made offline, the page closed and opened in between, then one of the other device before they go.
+      a.net.up = false;
+      await two.r.put("t", { ...two.r.get("t", "a")!, color: "red" }).saved;
+      two.r.close();
+      const later = a.page(device);
+      await later.r.ready;
+      expect(later.r.get("t", "a")).toEqual({ id: "a", name: "two", km: 5, color: "red" });
+      await later.r.put("t", { ...later.r.get("t", "a")!, wheels: [1, 2] }).saved;
+      a.net.up = true;
+      await one.put("t", { ...one.get("t", "a")!, km: 9 }).saved;
+      later.window.dispatchEvent(new Event("online"));
+      await settle();
+      const all = { id: "a", name: "two", km: 9, color: "red", wheels: [1, 2] };
+      expect(stored()).toEqual([all]);
+      expect(later.r.get("t", "a")).toEqual(all);
+      // Taken off by one, changed by the other: it comes back whole. The other way round, it goes.
+      await one.remove("t", "a").saved;
+      await later.r.put("t", { ...all, km: 10 }).saved;
+      expect(stored()).toEqual([{ ...all, km: 10 }]);
+      await one.put("t", { id: "b", n: 1 }).saved;
+      later.window.dispatchEvent(new Event("online"));
+      await settle();
+      await later.r.put("t", { id: "b", n: 2 }).saved;
+      await one.remove("t", "b").saved;
+      expect(stored()).toEqual([{ ...all, km: 10 }]);
+      one.close();
+      later.r.close();
+    });
+  }
+
+  it("carries over a merge what is typed while it goes, and what a refused write had changed", async () => {
+    const a = app({ check: (_l, _id, doc) => (doc && doc.name === "" ? "un nom est nécessaire" : null) });
+    const [one, two] = [a.page().r, a.page().r];
+    await one.ready;
+    await one.put("t", { id: "a", name: "n", km: 1, text: "" }).saved;
+    await two.ready;
+    const three = a.page().r;
+    await three.ready;
+    await one.put("t", { ...one.get("t", "a")!, km: 2 }).saved;
+    const first = three.put("t", { ...three.get("t", "a")!, text: "b" });
+    await Promise.resolve();
+    const second = three.put("t", { ...three.get("t", "a")!, text: "bo" });
+    await Promise.all([first.saved, second.saved]);
+    expect(three.get("t", "a")).toEqual({ id: "a", name: "n", km: 2, text: "bo" });
+    // Refused, then put right: the other field changed with it goes too.
+    await expect(three.put("t", { ...three.get("t", "a")!, name: "", text: "kept" }).saved).rejects.toThrow("un nom");
+    await one.put("t", { ...one.get("t", "a")!, km: 3 }).saved;
+    await three.put("t", { ...three.get("t", "a")!, name: "ok" }).saved;
+    expect(three.get("t", "a")).toEqual({ id: "a", name: "ok", km: 3, text: "kept" });
+    // The same, in one batch sent after a time offline.
+    const e = (id: string, doc: object, fields?: unknown) => ({ id, list: "t", record: "a", doc: { id: "a", ...doc }, ...(fields ? { fields } : {}) });
+    const res = await (await a.post({ events: [e("1", { name: "", km: 7 }, ["name", "km"]), e("2", { name: "z", km: 7 }, ["name"])] })).json() as any;
+    expect(res.results.map((r: any) => r.status)).toEqual(["refused", "applied"]);
+    for (const bad of ["name", [1], {}]) expect(((await (await a.post({ events: [e("3", { name: "z" }, bad)] })).json()) as any).results[0]).toMatchObject({ status: "refused", why: "not the names of fields" });
+    expect(res.results[1].doc).toEqual({ id: "a", name: "z", km: 7, text: "kept" });
+    for (const r of [one, two, three]) r.close();
+  });
+
+  it("puts whole the record of a page of before, and reads again when a write comes in the middle of a merge", async () => {
+    const raw = new DatabaseSync(":memory:");
+    raw.exec(RECORDS_MIGRATION);
+    const db = sqliteDb(raw);
+    let times = 1;
+    const routes = recordsRoutes({ lists: ["t"], db: { ...db, batch: async (w) => {
+      if (times-- > 0) raw.prepare("UPDATE records SET doc = json_set(doc, '$.n', json_extract(doc, '$.n') + 1)").run();
+      return db.batch(w);
+    } } });
+    const send = async (id: string, doc: object, fields?: string[]) => {
+      const res = await routes.request("/api/records", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events: [{ id, list: "t", record: "a", doc: { id: "a", ...doc }, fields }] }) });
+      return res.status === 200 ? ((await res.json()) as any).results[0] : res.status;
+    };
+    raw.prepare("INSERT INTO records VALUES ('local', 't', 'a', ?, '')").run('{"id":"a","n":1,"x":1}');
+    expect(await send("1", { n: 1, x: 2 }, ["x"])).toEqual({ id: "1", status: "applied", doc: { id: "a", n: 2, x: 2 } });
+    expect(await send("1", { n: 1, x: 2 }, ["x"])).toEqual({ id: "1", status: "duplicate" });
+    // Another write each time: nothing is written, nor its event remembered, and the page sends it again.
+    times = 99;
+    expect(await send("2", { x: 3 }, ["x"])).toBe(500);
+    times = 0;
+    expect(await send("2", { x: 3 }, ["x"])).toMatchObject({ status: "applied", doc: { x: 3 } });
+    expect(await send("3", { x: 4 })).toEqual({ id: "3", status: "applied" });
+    expect(raw.prepare("SELECT doc FROM records").all()).toEqual([{ doc: '{"id":"a","x":4}' }]);
+  });
+
+  it("keeps on the device a newer field another tab read, under this page's own change and after its refusal", async () => {
+    // The server stops as soon as it has refused: no read puts the copy right.
+    const a: ReturnType<typeof app> = app({ check: (_l, _id, doc) => (doc && doc.bad ? ((a.net.up = false), "refusé") : null) });
+    const d = a.device();
+    const { r, place } = a.page(d);
+    await r.ready;
+    await r.put("t", { id: "a", n: 1, km: 1 }).saved;
+    const copy = async () => (await place.reads.last("/api/records"))!.data;
+    // What a tab of the same device reads after another device's change: this page does not show it yet.
+    a.raw.prepare("UPDATE records SET doc = ?").run('{"id":"a","n":1,"km":9}');
+    await place.reads.change("/api/records", () => ({ lists: { t: [{ id: "a", n: 1, km: 9 }] } }), await place.reads.session());
+    a.net.up = false;
+    await r.put("t", { ...r.get("t", "a")!, n: 2 }).saved;
+    await settle();
+    expect(await copy()).toEqual({ lists: { t: [{ id: "a", n: 2, km: 9 }] } });
+    r.close();
+    a.net.up = true;
+    const next = a.page(d);
+    await next.r.ready;
+    await settle();
+    await next.place.reads.change("/api/records", () => ({ lists: { t: [{ id: "a", n: 2, km: 12 }] } }), await next.place.reads.session());
+    await expect(next.r.put("t", { ...next.r.get("t", "a")!, bad: 1 }).saved).rejects.toMatchObject({ why: "refusé" });
+    await settle();
+    expect(await copy()).toEqual({ lists: { t: [{ id: "a", n: 2, km: 12 }] } });
+    next.r.close();
+  });
+
+  it("does not keep a record the server refused", async () => {
+    const a = app({ check: (_l, _id, doc) => (doc && doc.bad ? "refusé" : null) });
+    const d = a.device();
+    const { r } = a.page(d);
+    await r.ready;
+    await r.put("t", { id: "a", n: 1 }).saved;
+    await expect(r.put("t", { id: "a", bad: 1 }).saved).rejects.toMatchObject({ why: "refusé" });
+    r.close();
+    a.net.up = false;
+    const next = a.page(d);
+    await next.r.ready;
+    expect(next.r.all("t")).toEqual([{ id: "a", n: 1 }]);
+    next.r.close();
+  });
+
   it("replaces everything in one go, or nothing, and shows it offline afterwards", async () => {
     const a = app({ check: (_l, _id, doc) => (doc && doc.bad ? "refusé" : null) });
     const d = a.device();

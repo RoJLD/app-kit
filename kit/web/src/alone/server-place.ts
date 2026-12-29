@@ -156,6 +156,14 @@ case "\${1:-}" in
   *) refuse "unknown: $1 ([--apply] | open <your name> | key | copy | restore <copy> [--apply])" ;;
 esac
 
+# The service sees neither snap's Node nor one in a person's folder: said now, not by a service that never starts.
+case "$NODE:$(readlink -f "$NODE")" in
+  /snap/*|*/snap/bin/*|*:/snap/*|*/bin/snap) FROM="snap's" ;;
+  /home/*|/root/*|*:/home/*|*:/root/*) FROM="in a person's folder" ;;
+  *) FROM= ;;
+esac
+[ -z "$FROM" ] || refuse "this Node is $FROM ($NODE), and the service could not start it. Install Node.js 24 for the whole server (https://nodejs.org/en/download), then name it: sudo env NODE=/usr/bin/node sh install.sh"
+
 SEED=no; [ -f "$HERE/app.db" ] && [ ! -f "$DATA/$STORE" ] && SEED=yes
 echo "$APP, for $ORIGIN, on 127.0.0.1:$PORT:"
 echo "  the account $WHO, which can only run it"

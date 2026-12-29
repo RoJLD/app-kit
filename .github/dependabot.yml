@@ -1,5 +1,8 @@
 # The kit's own dependency updates, once a week. pnpm is in the npm ecosystem here. A template's versions are raised by hand,
 # with its test: they are what a new app starts from.
+# three.js has a pull request of its own: each of its minor versions may remove a file, and 0.188 removed GTAOPass, which the
+# best level of Lieux needs (kit/web/README.md). It stays at 0.187 until that level has its shadows on a newer one, and its
+# failing pull request holds no other update back.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -10,8 +13,11 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     groups:
+      three:
+        patterns: ["three", "@types/three"]
       minor-and-patch:
         update-types: [minor, patch]
+        exclude-patterns: ["three", "@types/three"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

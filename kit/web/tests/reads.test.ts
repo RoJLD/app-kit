@@ -269,6 +269,44 @@ describe("reads", () => {
     await clearing;
   });
 
+  it("holds a change of the page, also over an answer asked before it, but not in the next person's data", async () => {
+    const s = slowSetup();
+    const add = (n: number) => (data: any) => ({ all: [...data.all, n] });
+    const session = await s.reads.session();
+    await s.reads.change("/api/a", add(0), session); // nothing is kept yet
+    expect(await s.reads.last("/api/a")).toBeNull();
+    const first = s.reads.get("/api/a");
+    await s.asked(1);
+    s.answers[0]!(json({ all: [1] }));
+    await first;
+    const before = s.reads.get("/api/a");
+    await s.asked(2);
+    await s.reads.change("/api/a", add(2), session);
+    s.answers[1]!(json({ all: [1] }));
+    expect((await before).data).toEqual({ all: [1] });
+    expect((await s.reads.last("/api/a"))!.data).toEqual({ all: [1, 2] });
+    const after = s.reads.get("/api/a");
+    await s.asked(3);
+    s.answers[2]!(json({ all: [3] }));
+    await after;
+    expect((await s.reads.last("/api/a"))!.data).toEqual({ all: [3] });
+    await s.reads.clear();
+    const next = s.reads.get("/api/a");
+    await s.asked(4);
+    s.answers[3]!(json({ all: ["theirs"] }));
+    await next;
+    await s.reads.change("/api/a", add(4), session);
+    expect((await s.reads.last("/api/a"))!.data).toEqual({ all: ["theirs"] });
+  });
+
+  it("changes what is kept in a store of the app's own, without a change", async () => {
+    const { change: _, ...store } = memoryReads();
+    const reads = createReads({ store, fetch: server(json(1)).fetch });
+    await reads.get("/api/a");
+    await reads.change("/api/a", (n) => n + 1, await reads.session());
+    expect(await reads.last("/api/a")).toMatchObject({ data: 2 });
+  });
+
   it("reads this app's own paths alone", async () => {
     const s = setup(json(1));
     for (const bad of ["https://elsewhere.example/a", "//elsewhere.example/a", "api/a", "", "/\\elsewhere.example", "/\t/elsewhere.example/a", "/\n/elsewhere.example/a"]) {
@@ -318,6 +356,22 @@ describe("indexedDbReads", () => {
     expect(await two.get("/api/a")).toBeUndefined();
     await one.put(kept("/api/a", "the next person's"), await one.session());
     expect(await two.get("/api/a")).toMatchObject({ data: "the next person's" });
+  });
+
+  it("changes what is kept in one go for two tabs, and nothing of a session that ended", async () => {
+    const { open } = setupDb();
+    const [one, two] = [open(), open()];
+    const session = await one.session();
+    await one.put(kept("/api/a", ["x"]), session);
+    const add = (v: string) => (data: any) => [...data, v];
+    await Promise.all([one.change!("/api/a", add("one"), session), two.change!("/api/a", add("two"), session)]);
+    expect([...(await one.get("/api/a"))!.data as string[]].sort()).toEqual(["one", "two", "x"]);
+    await one.change!("/api/none", add("z"), session);
+    expect(await one.get("/api/none")).toBeUndefined();
+    await two.clear();
+    await two.put(kept("/api/a", ["theirs"]), await two.session());
+    await one.change!("/api/a", add("late"), session);
+    expect((await two.get("/api/a"))!.data).toEqual(["theirs"]);
   });
 
   it("lets another tab delete the database, and keeps nothing there for a session of before", async () => {

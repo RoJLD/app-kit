@@ -29,7 +29,7 @@ createServer((req, res) => {
 // Each test starts a server, some a browser: the 5 s of vitest are short on a busy machine.
 vi.setConfig({ testTimeout: 60_000 });
 const made: string[] = [];
-afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }); // Windows holds a folder a moment after its app ends
 function garden({ keep = true, writes = true, kit = {} } = {}): string {
   const root = mkdtempSync(join(tmpdir(), "garden-"));
   made.push(root);
@@ -118,7 +118,7 @@ process.env.SEEN = "1"; process.env.SEEN = "2"; if (process.env.SEEN !== "2") th
     await expect(probeApp({ root, env: { ...ENV, GARDEN_LOG: "{tmp}/log" }, examples: [{ path: "/plants", body: {} }] })).rejects.toThrow(/^stopped before its examples: .* without reading GARDEN_LOG in/);
     writeFileSync(file, `import { env } from "node:process";\n${server}\nconsole.log(Object.keys(env).length, Object.hasOwn(env, "GARDEN_LOG") && env.GARDEN_LOG);`);
     expect(await probeApp({ root, env: { ...ENV, GARDEN_LOG: "{tmp}/log" } })).toEqual([]);
-  }, 120_000);
+  }, 300_000);
 
   it("gets the system's variables and the test's, and a home of its own", async () => {
     const root = garden();
@@ -171,6 +171,13 @@ ${SERVER(true)}`);
     await expect(startApp({ root, env: ENV })).rejects.toThrow(/the app did not start: [\s\S]*no water/);
   });
 
+  it("waits for a slow server as long as it is told", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts"), server = readFileSync(file, "utf8");
+    writeFileSync(file, `await new Promise((ok) => setTimeout(ok, 1500));\n${server}`);
+    await expect(startApp({ root, env: ENV, startMs: 500 })).rejects.toThrow(/did not answer in 0.5 s/);
+    await (await startApp({ root, env: ENV, startMs: 60_000 })).stop();
+  }, 300_000);
+
   it("ends by itself, its folder with it, when its test is killed", async () => {
     const root = garden(), said = join(root, "said"), pages = pathToFileURL(join(import.meta.dirname, "..", "src", "testing", "pages.ts")).href;
     writeFileSync(join(root, "src", "node", "server.ts"), `writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.pid, process.env.GARDEN_DB]));\n${SERVER(true)}`);
@@ -189,14 +196,14 @@ describe("its pages tried", () => {
   live("names the button that empties what was typed, and nothing once the page keeps it", async () => {
     expect(await probeApp({ root: garden({ keep: false }), env: ENV })).toEqual(['/: a click on "Water" empties what was typed in #name']);
     expect(await probeApp({ root: garden(), env: ENV, clicks: true })).toEqual([]);
-  }, 120_000);
+  }, 300_000);
 
   live("takes its store and its examples from kit.json when the test gives none", async () => {
     const root = garden({ kit: { artifact: { record: { env: ENV, seed: [{ post: "/plants", file: "plant.json" }] } } } });
     expect(await probeApp({ root })).toEqual([]);
     expect(readdirSync(root)).not.toContain("real.json");
     expect(readFileSync(join(root, "plant.json"), "utf8")).toContain("Fern");
-  }, 120_000);
+  }, 300_000);
 
   live("reads the page again after a click that loads it anew, and tries on a page that asks before it is left", async () => {
     const page = (script: string) => {
@@ -208,12 +215,143 @@ describe("its pages tried", () => {
     expect(await page("b.onclick = () => location.reload()")).toEqual(lost);
     expect(await page("b.onclick = () => { location.search = '?name=' + name.value; }".replace("name.value", "document.getElementById('name').value"))).toEqual([]);
     expect(await page("window.onbeforeunload = (e) => { e.preventDefault(); return 'x'; }; b.onclick = () => { document.getElementById('name').value = ''; }")).toEqual(lost);
-  }, 120_000);
+  }, 300_000);
+
+  live("types in the field on the screen, one at a time: what a page keeps while it draws again is not said lost", async () => {
+    // each change is taken a moment later, as a record's write is, and draws both fields again from what is kept
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let kept = { a: "", b: "" };
+const draw = () => { document.querySelector("main").innerHTML = ["a", "b"].map((k) => '<input id="' + k + '" aria-label="' + k + '" value="' + kept[k] + '">').join("") + "<button>Next</button>"; };
+document.addEventListener("input", (e) => { const next = { ...kept, [e.target.id]: e.target.value }; queueMicrotask(() => { kept = next; draw(); }); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual([]);
+  }, 300_000);
+
+  live("fills each row of a list whose fields share a name, though each change draws the rows again, or moves them", async () => {
+    const page = (keep: boolean) => `<!DOCTYPE html><html lang="en"><title>G</title><main></main><button id="turn">Turn</button><script>
+let kept = [{ done: false, note: "" }, { done: false, note: "" }]; const main = document.querySelector("main");
+const draw = () => { main.innerHTML = kept.map((r, i) => '<p data-id="' + i + '"><input type="checkbox" name="done" aria-label="done"' + (r.done ? " checked" : "") + '><input name="note" aria-label="note" value="' + r.note + '"></p>').join("") + "<button>Next</button>"; };
+document.addEventListener("change", (e) => { const r = kept[e.target.parentNode.dataset.id]; r.done = e.target.type === "checkbox" ? e.target.checked : r.done; if (e.target.name === "note") r.note = e.target.value; draw(); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) { if (!${keep} && e.target.id !== "turn") kept[1].note = ""; draw(); if (e.target.id === "turn") main.prepend(main.children[1]); } }); draw();</script></html>`;
+    const tried = (keep: boolean) => {
+      const root = garden(), file = join(root, "src", "node", "server.ts");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page(keep))});`));
+      return probeApp({ root, env: ENV });
+    };
+    expect(await tried(true)).toEqual([]);
+    expect(await tried(false)).toEqual(['/: a click on "Next" empties what was typed in input[name="note"]']);
+  }, 300_000);
+
+  live("types a number as someone would, so that a page that saves it gives the same one back", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let w = "3.3"; const draw = () => { document.querySelector("main").innerHTML = '<input id="w" aria-label="w" type="number" step=".1" min=".2" value="' + w + '"><button>Next</button>'; };
+document.addEventListener("change", (e) => { w = String(Math.round(e.target.value * 100) / 100); draw(); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual([]);
+  }, 300_000);
+
+  live("still names a field with an id when what is around it changes at each drawing", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let n = 0; const draw = () => { n++; document.querySelector("main").innerHTML = '<div id="w' + n + '"><form data-rev="' + n + '"><input id="note" aria-label="note"><button type="button">Next</button></form></div>'; };
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual(['/: a click on "Next" empties what was typed in #note']);
+  }, 300_000);
+
+  // A page of the garden's, its server answering a write after `ms`.
+  const answering = (page: string, ms = 0) => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(`<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>${page}</script></html>`)});`)
+      .replace("res.writeHead(201); res.end();", () => `setTimeout(() => { res.writeHead(201); res.end(); }, ${ms});`));
+    return root;
+  };
+
+  live("waits for a slow server, and for what the page sends next, before it says that a form cleared at once is lost", async () => {
+    // the form is cleared at the click, kept on the device, and sent after what was already waiting, as a queue does
+    const page = (kept: boolean) => `document.querySelector("main").innerHTML = '<input id="name" aria-label="name"><button>Add</button>'; const f = document.getElementById("name");
+document.querySelector("button").onclick = async () => { const name = f.value; f.value = ""; const send = (b) => fetch("/plants", { method: "POST", body: JSON.stringify(b) });
+await send({ name: "first" }); await new Promise((r) => setTimeout(r, 300)); if (${kept}) await send({ name }); };`;
+    expect(await probeApp({ root: answering(page(true), 4000), env: ENV })).toEqual([]);
+    expect(await probeApp({ root: answering(page(false), 1000), env: ENV })).toEqual(['/: a click on "Add" empties what was typed in #name']);
+  }, 300_000);
+
+  live("keeps a loss it has seen when the field goes away for a moment, or the page loads again", async () => {
+    const page = (then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+main.onclick = async (e) => { if (!e.target.closest("button")) return; draw(); ${then} };`;
+    const lost = ['/: a click on "Go" empties what was typed in #name'];
+    expect(await probeApp({ root: answering(page('await wait(700); main.textContent = "Loading"; await wait(150); draw();')), env: ENV })).toEqual(lost);
+    const t0 = Date.now();
+    expect(await probeApp({ root: answering(page('await fetch("/plants", { method: "POST", body: "{}" }); await wait(600); location.reload();')), env: ENV })).toEqual(lost);
+    expect(await probeApp({ root: answering(page('setInterval(() => fetch("/plants", { method: "POST", body: "{}" }), 300);')), env: ENV })).toEqual([expect.stringMatching(/^\/: a click on "Go" empties what was typed in #name/)]);
+    expect(Date.now() - t0).toBeLessThan(150_000);
+  }, 300_000);
+
+  live("sees a loss while a slow server has not answered, whatever the page does next, and tries on after a late reload", async () => {
+    const page = (first: string, then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button><button>On</button>'; }; draw(); const f = () => document.getElementById("name");
+f().value = sessionStorage.kept || ""; main.oninput = () => { sessionStorage.kept = f().value; }; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+main.onclick = async (e) => { if (!e.target.closest("button")) return; ${first} await fetch("/plants", { method: "POST", body: "{}" }); ${then} };`;
+    const tried = (first: string, then: string) => probeApp({ root: answering(page(first, then), 4000), env: ENV });
+    const lost = ["Go", "On"].map((b) => `/: a click on "${b}" empties what was typed in #name`);
+    const [said, left, kept, reloaded] = await Promise.all([tried("draw();", 'main.textContent = "Saved";'), tried("draw();", 'location.href = "/plants";'),
+      tried("", 'main.append("Saved"); await wait(100); location.reload();'), tried("sessionStorage.clear();", "location.reload();")]);
+    expect([said, left, kept, reloaded]).toEqual([lost, lost, [], lost]);
+  }, 300_000);
+
+  live("says what it found when the time runs out", async () => {
+    const page = `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name">' + Array.from({ length: 16 }, (_, i) => "<button>B" + String.fromCharCode(65 + i) + "</button>").join(""); }; draw();
+main.onclick = (e) => { if (e.target.closest("button")) { draw(); fetch("/plants", { method: "POST", body: "{}" }); } };`;
+    // A slow machine needs more time to see its first loss, and never enough to try all the buttons.
+    const within = async (times: number[], found: string, tried: (totalMs: number) => Promise<string[]>) => {
+      let lines: string[] = [];
+      for (const ms of times) { lines = await tried(ms); if (lines.some((l) => l.includes(found))) break; }
+      return lines;
+    };
+    const lines = await within([20_000, 60_000, 120_000], '"BA" empties', (totalMs) => probeApp({ root: answering(page, 3600_000), env: ENV, totalMs }));
+    expect(lines[0]).toMatch(/^\/: a click on "BA" empties what was typed in #name, and the app had not answered/);
+    expect(lines.at(-1)).toMatch(/ran out|cut short|not finished/);
+    // cut while the other clicks are tried, after the typing pass
+    const many = `const draw = () => { document.querySelector("main").innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw(); document.querySelector("main").onclick = draw;
+document.body.insertAdjacentHTML("beforeend", Array.from({ length: 200 }, (_, i) => '<a class="c' + i + '" href="#x' + i + '">Link</a> ').join(""));`;
+    const cut = await within([12_000, 30_000, 60_000], '"Go" empties', (totalMs) => probeApp({ root: answering(many), env: ENV, clicks: true, totalMs }));
+    expect(cut.filter((l) => l.includes('"Go" empties'))).toHaveLength(1);
+    expect(cut.at(-1)).toMatch(/^not finished/);
+  }, 600_000);
+
+  live("a page that saves, then loads again, costs no wait", async () => {
+    const page = (save: string) => `document.querySelector("main").innerHTML = '<input id="name" aria-label="name">' + ["A", "B", "C", "D"].map((n) => '<button id="b' + n + '">' + n + '</button>').join(""); const f = document.getElementById("name"); f.value = sessionStorage.kept || "";
+f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("main").onclick = async (e) => { if (!e.target.closest("button")) return; ${save} location.reload(); };`;
+    const took = async (save: string) => { const t0 = Date.now(); expect(await probeApp({ root: answering(page(save)), env: ENV })).toEqual([]); return Date.now() - t0; };
+    // held to this machine's own time without the save: a request thought unanswered costs ten seconds a button
+    const without = await took("");
+    expect(await took('await fetch("/plants", { method: "POST", body: "{}" });')).toBeLessThan(1.5 * without + 10_000);
+  }, 300_000);
+
+  live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {
+    // kept on the server at each change: loaded again, the page shows what the last round typed
+    const page = `const main = document.querySelector("main"); fetch("/plants").then((r) => r.json()).then((all) => { main.innerHTML = '<input id="note" maxlength="1" aria-label="note"><button id="one">One</button><button id="two">Two</button>';
+const note = document.getElementById("note"); note.value = all.length ? all.at(-1).note : ""; note.onchange = () => fetch("/plants", { method: "POST", body: JSON.stringify({ note: note.value }) });
+document.getElementById("two").onclick = () => { note.value = ""; }; });`;
+    expect(await probeApp({ root: answering(page), env: ENV })).toEqual(['/: a click on "Two" empties what was typed in #note']);
+  }, 300_000);
+
+  live("says a page where nothing could be tried, and clicks the element shown when a hidden screen holds one too", async () => {
+    const page = `const main = document.querySelector("main"), row = '<button class="open">Fern</button>'; main.innerHTML = '<div hidden>' + row + '</div><input id="find" aria-label="find"><div id="list">' + row + '</div><p id="card"></p>';
+document.getElementById("find").oninput = (e) => { document.getElementById("list").innerHTML = e.target.value ? "" : row; };
+const card = () => { document.getElementById("card").innerHTML = '<input id="name" aria-label="name"><button>Water</button>'; };
+main.onclick = (e) => { if (e.target.closest("button")) card(); };`;
+    expect(await probeApp({ root: answering(page), env: ENV, pages: ["/", { url: "/", label: "card", scope: "#card", steps: [{ click: ".open" }] }] }))
+      .toEqual([expect.stringMatching(/^\/: nothing was tried: .*"Fern"/), 'card: a click on "Water" empties what was typed in #name']);
+  }, 300_000);
 
   live("never passes over a page it could not try", async () => {
     const lines = await probeApp({ root: garden(), env: ENV, pages: [{ url: "/", label: "card", steps: [{ click: ".none" }] }] });
     expect(lines).toEqual([expect.stringMatching(/^card: not tried: .*no element \.none/)]);
-  }, 120_000);
+  }, 300_000);
 
   it("reads a row cut short as a line", () => {
     const row = { page: "/", label: "/", units: 0, kinds: 0, clicked: 0, dead: [], bare: [], live: [], unclicked: [] };

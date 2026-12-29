@@ -4,7 +4,7 @@
 //
 //   it.skipIf(!findBrowser())("a click never empties what is being typed", async () => {
 //     expect(await probeApp({ root, env: { GARDEN_DB: "{tmp}/app.db" }, examples: [...], pages: ["/"] })).toEqual([]);
-//   }, 180_000);
+//   }, 300_000);
 //
 // The clicks are real, so the app must never be on its owner's data: env says where each of its stores goes, with {tmp}
 // for a folder made for this run and removed after it.
@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findBrowser } from "./browser.ts";
-import { probe, seed, type Example, type PageRow, type PageSpec } from "./probe.ts";
+import { PHONE, probe, seed, type Example, type PageRow, type PageSpec } from "./probe.ts";
 
 export { findBrowser } from "./browser.ts";
 export type { Example, PageSpec, Step } from "./probe.ts";
@@ -41,6 +41,8 @@ export interface AppStart {
   env?: Record<string, string>;
   /** The app keeps nothing in a file of its own. */
   stateless?: boolean;
+  /** How long its server may take to answer: 120 s by default, since a busy Windows machine takes 45 s for one that another starts in 2. */
+  startMs?: number;
 }
 export interface AppProbe extends AppStart {
   /** Its examples, at least two of each thing a list shows: a button that empties its neighbour's field needs a
@@ -50,7 +52,10 @@ export interface AppProbe extends AppStart {
   pages?: (string | PageSpec)[];
   /** Also name the controls that do nothing on a click, and what acts without being an a or a button. */
   clicks?: boolean;
-  /** How long the whole run may last, the app's start included: 150 s by default. */
+  /** Each page is first loaded at a phone's width, and what makes it hard to use there is said (./phone.ts). true: as
+   * lines, so the test fails. By default: as a warning in the test's output. false: not read. */
+  phone?: boolean;
+  /** How long the examples and the pages may take, once the app has started: 150 s by default. The test's own limit holds both. */
   totalMs?: number;
 }
 type FaceRecord = { env?: Record<string, string>; seed?: { post?: string; file?: string }[] };
@@ -191,9 +196,18 @@ const freePort = () => new Promise<number>((ok, ko) => {
 
 const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
+interface Started { origin: string; strayed: () => string[]; unread: () => string[]; stop: () => Promise<void> }
+
 /** The app, started on a throwaway store: where it answers, what it wrote in its own data/ since, and its end. */
-export async function startApp(app: AppStart): Promise<{ origin: string; strayed: () => string[]; unread: () => string[]; stop: () => Promise<void> }> {
-  const env = app.env ?? recordOf(app.root).env ?? {};
+export async function startApp(app: AppStart): Promise<Started> {
+  for (let tries = 1; ; tries++) {
+    // Its port was free a moment ago; another program may have taken it since.
+    try { return await startOnce(app); } catch (e) { if (tries === 3 || !/did not start:[^]*EADDRINUSE/.test(String(e))) throw e; }
+  }
+}
+
+async function startOnce(app: AppStart): Promise<Started> {
+  const env = app.env ?? recordOf(app.root).env ?? {}, startMs = app.startMs ?? 120_000;
   const stores = Object.keys(env).filter((k) => env[k]!.includes("{tmp}"));
   if (!app.stateless) {
     if (!stores.length) throw new Error("not started: nothing says where the app's store goes for a test (env, with {tmp})");
@@ -244,8 +258,8 @@ export async function startApp(app: AppStart): Promise<{ origin: string; strayed
     const origin = `http://127.0.0.1:${port}`;
     for (const t0 = Date.now(); ;) {
       if (failed || ended(child)) throw new Error(`the app did not start: ${failed?.message ?? log.trim()}`);
-      try { await (await fetch(origin, { signal: AbortSignal.timeout(5000) })).arrayBuffer(); break; } catch { /* not yet */ }
-      if (Date.now() - t0 > 30_000) throw new Error(`the app did not answer in 30 s: ${log.trim()}`);
+      try { await (await fetch(origin, { signal: AbortSignal.timeout(Math.min(15_000, startMs)) })).arrayBuffer(); break; } catch { /* not yet */ }
+      if (Date.now() - t0 > startMs) throw new Error(`the app did not answer in ${startMs / 1000} s: ${log.trim()}`);
       await new Promise((r) => setTimeout(r, 100));
     }
     const places = stores.map((k) => given[k]!.slice(given[k]!.indexOf(at)));
@@ -264,7 +278,8 @@ export function linesOf(row: PageRow, clicks = false): string[] {
   const at = row.label, t = row.typing;
   if (row.error) return [`${at}: not tried: ${row.error}`];
   return [
-    ...(t?.lost ?? []).map((l) => `${at}: a click on "${l.button}" empties what was typed in ${l.fields.join(", ")}`),
+    ...(t?.lost ?? []).map((l) => `${at}: a click on "${l.button}" empties what was typed in ${l.fields.join(", ")}${l.unanswered ? ", and the app had not answered what it was sent yet" : ""}`),
+    ...(t && !t.clicked && t.untried?.length ? [`${at}: nothing was tried: once its fields are filled, ${t.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or no field holds what was typed (narrow its scope, or leave this page out)`] : []),
     ...(t?.by_typing?.length ? [`${at}: changing another field empties ${t.by_typing.join(", ")}`] : []),
     ...(t?.partial ? [`${at}: ${t.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
@@ -273,21 +288,32 @@ export function linesOf(row: PageRow, clicks = false): string[] {
   ];
 }
 
+/** What makes the pages hard to use on a phone, as lines. It has a minute of its own, so that the clicks lose none of theirs. */
+async function phoneLines(browser: string, origin: string, pages: (string | PageSpec)[]): Promise<string[]> {
+  const answer = await probe({ browser, phone_faults: true, settle_ms: 200, total_ms: 60_000, targets: [{ name: "phone", origin, pages }] });
+  const at = (row: PageRow) => `${row.label}, at ${PHONE.width} px`;
+  const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => row.error ? [`${at(row)}: not read: ${row.error}`] : (row.phone ?? []).map((f) => `${at(row)}: ${f}`)));
+  return answer.ok ? lines : [...lines, `at ${PHONE.width} px: not finished: ${answer.error}`];
+}
+
 /** The app started, given its examples, its pages tried. The lines to read, none when all is well. Throws when the app or the browser did not start. */
 export async function probeApp(app: AppProbe): Promise<string[]> {
   const browser = findBrowser();
   if (!browser) throw new Error("no Chrome, Chromium or Edge on this machine (findBrowser() says so beforehand)");
-  const examples = app.examples ?? examplesOf(app.root), t0 = Date.now();
-  const { origin, strayed, unread: never, stop } = await startApp(app);
+  const examples = app.examples ?? examplesOf(app.root);
+  const { origin, strayed, unread: never, stop } = await startApp(app), t0 = Date.now();
   try {
     if (!app.stateless && never().length) throw new Error(`stopped before its examples: the app started without reading ${never().join(", ")} in process.env, so that store may be its owner's (read it when the app starts)`);
     await seed(origin, examples);
     const wrote = strayed();
     if (wrote.length) throw new Error(`stopped before any click: ${wrote.slice(0, 3).join(", ")} was written by the app's examples, so a store of its owner is open`);
     const totalMs = Math.max(10_000, (app.totalMs ?? 150_000) - (Date.now() - t0));
+    // Before the clicks: what they write would change the pages.
+    const phone = app.phone === false ? [] : await phoneLines(browser, origin, app.pages ?? ["/"]);
+    if (phone.length && !app.phone) console.warn(`On a phone (a warning; phone: true in probeApp makes it a failure):\n${phone.map((l) => `  ${l}`).join("\n")}`);
     const answer = await probe({ browser, typing: app.clicks ? true : "only", settle_ms: 200, click_ms: 250, typing_budget_ms: totalMs, total_ms: totalMs,
       targets: [{ name: "app", origin, pages: app.pages ?? ["/"] }] });
-    const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)));
+    const lines = [...(app.phone ? phone : []), ...answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)))];
     const after = strayed();
     if (after.length) lines.push(`a click wrote in the app's own data: ${after.slice(0, 3).join(", ")}`);
     return answer.ok ? lines : [...lines, `not finished: ${answer.error}`];
