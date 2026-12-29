@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findBrowser } from "./browser.ts";
-import { probe, seed, type Example, type PageRow, type PageSpec } from "./probe.ts";
+import { PHONE, probe, seed, type Example, type PageRow, type PageSpec } from "./probe.ts";
 
 export { findBrowser } from "./browser.ts";
 export type { Example, PageSpec, Step } from "./probe.ts";
@@ -52,6 +52,9 @@ export interface AppProbe extends AppStart {
   pages?: (string | PageSpec)[];
   /** Also name the controls that do nothing on a click, and what acts without being an a or a button. */
   clicks?: boolean;
+  /** Each page is first loaded at a phone's width, and what makes it hard to use there is said (./phone.ts). true: as
+   * lines, so the test fails. By default: as a warning in the test's output. false: not read. */
+  phone?: boolean;
   /** How long the examples and the pages may take, once the app has started: 150 s by default. The test's own limit holds both. */
   totalMs?: number;
 }
@@ -285,6 +288,14 @@ export function linesOf(row: PageRow, clicks = false): string[] {
   ];
 }
 
+/** What makes the pages hard to use on a phone, as lines. It has a minute of its own, so that the clicks lose none of theirs. */
+async function phoneLines(browser: string, origin: string, pages: (string | PageSpec)[]): Promise<string[]> {
+  const answer = await probe({ browser, phone_faults: true, settle_ms: 200, total_ms: 60_000, targets: [{ name: "phone", origin, pages }] });
+  const at = (row: PageRow) => `${row.label}, at ${PHONE.width} px`;
+  const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => row.error ? [`${at(row)}: not read: ${row.error}`] : (row.phone ?? []).map((f) => `${at(row)}: ${f}`)));
+  return answer.ok ? lines : [...lines, `at ${PHONE.width} px: not finished: ${answer.error}`];
+}
+
 /** The app started, given its examples, its pages tried. The lines to read, none when all is well. Throws when the app or the browser did not start. */
 export async function probeApp(app: AppProbe): Promise<string[]> {
   const browser = findBrowser();
@@ -297,9 +308,12 @@ export async function probeApp(app: AppProbe): Promise<string[]> {
     const wrote = strayed();
     if (wrote.length) throw new Error(`stopped before any click: ${wrote.slice(0, 3).join(", ")} was written by the app's examples, so a store of its owner is open`);
     const totalMs = Math.max(10_000, (app.totalMs ?? 150_000) - (Date.now() - t0));
+    // Before the clicks: what they write would change the pages.
+    const phone = app.phone === false ? [] : await phoneLines(browser, origin, app.pages ?? ["/"]);
+    if (phone.length && !app.phone) console.warn(`On a phone (a warning; phone: true in probeApp makes it a failure):\n${phone.map((l) => `  ${l}`).join("\n")}`);
     const answer = await probe({ browser, typing: app.clicks ? true : "only", settle_ms: 200, click_ms: 250, typing_budget_ms: totalMs, total_ms: totalMs,
       targets: [{ name: "app", origin, pages: app.pages ?? ["/"] }] });
-    const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)));
+    const lines = [...(app.phone ? phone : []), ...answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)))];
     const after = strayed();
     if (after.length) lines.push(`a click wrote in the app's own data: ${after.slice(0, 3).join(", ")}`);
     return answer.ok ? lines : [...lines, `not finished: ${answer.error}`];
