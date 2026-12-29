@@ -2,7 +2,7 @@
 //   node kit/web/scripts/page-bundle.mjs <folder>
 // writes there records.global.js, every place, and records.local.global.js, without the artifact's database: a page that
 // must keep its data in this browser alone carries no call to a shared one, and publishing it asks for none. Both add
-// HubRecords to the page. files.global.js adds HubFiles, an artifact's files. devkit.local.js is the devkit for the same page: its reviews go to the clipboard.
+// HubRecords to the page. files.global.js adds HubFiles, an artifact's files and the photo made small. devkit.local.js is the devkit for the same page: its reviews go to the clipboard.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ const { version } = JSON.parse(readFileSync(join(client, "../../package.json"), 
 /** The two bundles: their file, and what each gives to the page. */
 export const BUNDLES = {
   "records.global.js": 'export * from "./records.js";',
-  "files.global.js": 'export { artifactFiles, createFiles, FilesError, memoryFiles, refsIn } from "./files.js";',
+  "files.global.js": 'export { artifactFiles, createFiles, FilesError, memoryFiles, refsIn } from "./files.js"; export { PictureError, smallPicture } from "./pictures.js";',
   "records.local.global.js": 'export { createRecords, isListName, isRecordId, localPlace, memoryPlace } from "./records.js";',
 };
 
