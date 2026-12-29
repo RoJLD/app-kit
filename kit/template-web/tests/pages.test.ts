@@ -13,4 +13,4 @@ const PAGES: (string | PageSpec)[] = ["/"]; // { url: "/", label: "card", scope:
 
 it.skipIf(!findBrowser())("a click never empties what is being typed", async () => {
   expect(await probeApp({ root, env: { "{env_id}_DB": "{tmp}/app.db" }, examples: EXAMPLES, pages: PAGES })).toEqual([]);
-}, 180_000);
+}, 300_000);

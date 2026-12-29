@@ -32,6 +32,12 @@ and the page's modules in plain JavaScript (`src/client`).
   changed. They now compare the statements alone. Do not edit the migration: one that went out never changes. An app that
   also has `tests/records.test.ts` or `tests/files.test.ts` changes the same line there, where it compares a migration with
   `RECORDS_MIGRATION` or `FILES_MIGRATION`.
+- **From before 0.56.3, for an app with a `tests/pages.test.ts`: its `vitest.config.ts`** takes the template's two `projects` in
+  the place of its own `include` (both together run the tests twice), so that
+  the pages are tried once the other tests are over. Together they slowed each other past their limits on a busy Windows machine,
+  and a test that writes in `data/` stopped the pages' one. Try the pages' parts one after the other too, not at once.
+- **From before 0.55.2, if you want it: one line in the `scripts` of the app's `package.json`**,
+  `"texts": "node vendor/hub-web-kit/src/slop/slop.mjs"`, as in the template. `pnpm texts` then checks the app's texts.
 
 ## What it holds
 
@@ -74,7 +80,9 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/ai-choice` | the page's side of the choice of an AI (0.26.0), served under `/kit/ai-choice.js`: `mountAiChoice(el, { app, text, base, onChange })`, `AI_TEXT` |
 | `@hub/web-kit/ingest` | the ingest contract (0.7.0, ADR-046), Radar's made generic: `runIngest({ sink, check, failed, limit })`, `Sink` (`due`, `report`), `httpSink(apiBase, token, { fetch, prefix, timeoutMs })`, `ingestRoutes({ token, due, report, parse, prefix })` (`GET /ingest/due`, `POST /ingest/report`, a bearer token), `sameToken`, `bearerOf`, `dueLimit`. No Node import (Workers) |
 | `@hub/web-kit/feeds` | the app's own collection or Aqueduc's (the Grand ETL), as its setting says (0.36.0, ADR-2026-12-26-kit-feeds, below): `collectMode(raw)`, `collect({ mode, keys, read, keyOf, valueOf, own })`, `readFeed({ root, topic, maxAgeMs, purpose })`, `writeFeed`, `writeWants`, `dataRoot(env)`. Node only (it reads files) |
+| `@hub/web-kit/feeds/pages` | the pages Aqueduc read on a listed site (0.57.0, ADR-2026-12-28-kit-collected-pages, below): `readPages({ root, site, maxAgeMs, purpose })`, `readCollected({ root, record })`, `ended(record)`. Node only |
 | `@hub/web-kit/feeds/vehicles` | the characteristics of a model of vehicle, from open sources through Aqueduc (ADR-2026-12-28-kit-vehicle-sheets, below): `vehicleRef({ kind, make, model, year, powerKw })`, `readVehicles({ root, maxAgeMs, variant })`, `agreed(values)`. Node only |
+| `@hub/web-kit/prospects` | companies to offer something to (0.56.0, below), plain JavaScript with no import: `findCompanies({ areas, profiles, max }, { refused, directory, rank })` over France's public company directory, `createDirectory({ pauseMs, tries })` (`page`, `all`: any question, no faster than the directory allows), `rankCompany`, `objects(record)`, `distanceKm`, `SIZES`, `DirectoryError`. It contacts nobody |
 | `@hub/web-kit/client/fixture` | the artifact face's fixture (0.8.0, ADR-059), plain JavaScript with no import, in Node and in the page (served under `/kit/fixture.js`): `recordFixture({ fetch, base, paths, scopes, source })` (each read, `{ each, key, path, limit }` one per item; `hubkit.fixture/v1`, a failed read kept with its status, one the network refused in `missed`), `fixtureFetch(fixture, { fallback, origin })` (a recorded read as it was, an unrecorded one 404, a write 403 `{ readOnly: true }`, outside the scopes the fallback), `installFixture(fixture, { win, badge })` (the page's `fetch`, no service worker, `HUB_FACE`, a badge; `uninstall()`), `isFixture`, `FIXTURE_FORMAT`, `FIXTURE_SCOPES` |
 | `@hub/web-kit/face` | the artifact faces' masking and leak check (0.8.0, ADR-053 and ADR-059), plain JavaScript: `faceMasks({ roots, home, localAppData, user, machines })`, `maskData(json, masks)` (`{ text, counts }`: the paths as written, escaped once or twice and with forward slashes, other drives, the user's and machine's names, local ports, secrets by key and by shape, e-mail addresses; a name or a drive right after a JSON escape such as Windows PowerShell's `\u0027` too, since 0.13.0), `maskPage(html, masks)`, `findLeaks(html, data, masks)`, `externalLoads(html)`, `ALLOWED_HOSTS`, `TOKEN`, `SECRET_KEY`, `EMAIL`, `LOCAL_PORT` |
 | `@hub/web-kit/alone` | an app without the hub, and linked to it (0.16.0, below): `runAlone(root, argv, options)`, the commands of the app's `tools/app.mjs`; since 0.22.1 an app that does not commit its kit too. Node only, no dependency |
@@ -82,17 +90,20 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/update/node` | an app's own updates (0.41.0, ADR-2026-12-26-kit-update-notice, below): `createUpdate({ root, port })` gives `routes` (`GET` and `POST /api/app/update`), `look()` and `start()` (a look at the start, then once a day; answers what stops it). Node only (it runs `git` and `tools/app.mjs`) |
 | `@hub/web-kit/client/update` | its page's side (0.41.0), served under `/kit/update.js`: `mountUpdate({ app, text, into })` (the band, the wait, how it went; answers `{ look, stop }`), `UPDATE_TEXT` |
 | `@hub/web-kit/testing` | `memoryDb(migrationsDir)`, `fakeD1(db)` (D1 played by node:sqlite) for the app's tests; since 0.28.0 `watchWrites(db)`, `readsThatWrite(app, watch, ask)`; since 0.46.2 what differs between Windows and Linux, named once: `PYTHON` (`python` on Windows, `python3` elsewhere), `HAS_FILE_MODES` (for `it.skipIf(!HAS_FILE_MODES)`), `filesUnder(dir)` (a folder's files with `/` on every system, a link by its own name and never followed), `tryLink(target, path, type?)` (false where Windows answers EPERM, which is its answer to an account without the privilege to make links, and to a folder one may not write; `"junction"` needs no privilege) and `unportable(sources)`, the lines of test sources that hold on one system only: `python3` in a string, a link that is no junction, a file's mode in a test nothing guards, a recursive listing of names whose statement does not turn `\` into `/`. It reads lines, not the program |
-| `@hub/web-kit/testing/pages` | since 0.53.0 (ADR-2026-12-28-probe-in-kit), an app's pages tried in a browser by its own tests, without the hub: `probeApp({ root, env, examples, pages, clicks? })` starts the app's server on a free port with a throwaway store, sends it its examples, fills every field, clicks each distinct button and gives back one line per button that empties what was typed (`[]` when all is well); `clicks: true` also names the controls that do nothing. `env` says where the store goes, with `{tmp}` for the run's own folder; without `env` and `examples`, `kit.json`'s `artifact.record` gives them. **The app is kept off its owner's data**: not started without a `{tmp}` or when the sources leave one of those names unread; stopped before its examples when it started without reading each of them in `process.env` itself (a copy of the environment, or a read in a worker or a forked process alone, does not count), and before the first click when nothing was written there or when its start or its examples wrote in its own `data/`; it gets the system's variables and those of `env`, none of the owner's others, and a home folder of its own. A start is not undone: an app whose sources only write the name in a text may have opened its owner's store as it started. A store with no variable is not covered, so give each one a name: what a click writes in `data/` is reported once done, and a store elsewhere is not seen at all. One written place is enough for several names. A save the probe cannot recognise (a price sent in cents) reads as a loss: name its button in the page's `resets`. Give two examples at least of each thing a list shows. `findBrowser()`: this machine's Chrome, Chromium or Edge, or the one `HUB_A11Y_BROWSER` names; nothing is downloaded |
+| `@hub/web-kit/testing/pages` | since 0.53.0 (ADR-2026-12-28-probe-in-kit), an app's pages tried in a browser by its own tests, without the hub: `probeApp({ root, env, examples, pages, clicks? })` starts the app's server on a free port with a throwaway store, sends it its examples, fills every field, clicks each distinct button and gives back one line per button that empties what was typed (`[]` when all is well); `clicks: true` also names the controls that do nothing. The app has `startMs` to answer (120 s, since 0.56.1), then the pages `totalMs` (150 s): the test's own limit holds both. `env` says where the store goes, with `{tmp}` for the run's own folder; without `env` and `examples`, `kit.json`'s `artifact.record` gives them. **The app is kept off its owner's data**: not started without a `{tmp}` or when the sources leave one of those names unread; stopped before its examples when it started without reading each of them in `process.env` itself (a copy of the environment, or a read in a worker or a forked process alone, does not count), and before the first click when nothing was written there or when its start or its examples wrote in its own `data/`; it gets the system's variables and those of `env`, none of the owner's others, and a home folder of its own. A start is not undone: an app whose sources only write the name in a text may have opened its owner's store as it started. A store with no variable is not covered, so give each one a name: what a click writes in `data/` is reported once done, and a store elsewhere is not seen at all. One written place is enough for several names. A save the probe cannot recognise (a price sent in cents) reads as a loss: name its button in the page's `resets`. A field emptied while the app has not answered yet is read again, within 40 s for a page (since 0.56.3), so a slow server is no loss. A page where no button could be clicked once its fields were filled (a search that empties its list) is a line too: it tested nothing. A step clicks the first element shown that its selector names, and waits 5 s for it. Give two examples at least of each thing a list shows. `findBrowser()`: this machine's Chrome, Chromium or Edge, or the one `HUB_A11Y_BROWSER` names; nothing is downloaded |
 | `@hub/web-kit/testing/personal` | since 0.46.2: `trackedText(repo)`, the files git tracks, as text (not `vendor/`, a lock file nor a submodule; UTF-8 or UTF-16; a picture, an archive, a database and a link keep their name alone). It answers `null` where `repo` is in no git repository, is not there, or git is not installed, and throws on any other failure of git; a text file over 20 MB, not text inside or not readable is given as `UNREAD`. `personal(sources, { allow })` gives the lines that hold the shape of a key or a token (API, GitHub, npm, AWS, Slack keys, a private key however written), a personal mail address at a consumer provider or the path of a person's home folder (Windows with either slash, Git Bash, WSL, `/home/…`, `/Users/…`; not a placeholder, a system's own account, a page's `/users/…` route), and the files of keys (`.env`, `*.pem`), as `path:line: what`, never the value. A line that holds `personal:allow`, `gitleaks:allow` or `public-check:allow` is left alone, whole; `allow` names files left alone. Shapes only: no list of names travels with the kit. It reads today's files, not the history, and a `/home/…` route of a page can look like a home folder |
 | `@hub/web-kit/testing/migrations` | since 0.46.2: `releasedMigrations(repo)`, the app's migrations against those that went out: its last release's (the newest `v<number>…` tag) and the default branch's where the work left it, both where both are there, since an installed app is updated from the default branch; read from git with nothing run. Its `problems` name a migration changed or removed since, and a new one ordered before them: an installed store keeps the names of the migrations it ran, not their text. `null` when neither can be told (a shallow checkout), or, for an app without a tag, on the default branch's own commit with nothing changed |
 | `@hub/web-kit/testing/mqtt` | since 0.46.2, for an app's tests of its bus: `FakeBroker` (and its `FakeClient`), an in-memory stand-in for the `mqtt` package: `mqtt.connect`, retained messages (an empty one clears its topic, as a broker does), the filters `+` and `#`, `down` to play a broker that is off, `send`, `state`, `route`, `log`. |
 | `@hub/web-kit/testing/push` | since 0.46.2, for an app's tests of its notifications: RFC 8291's published device keys (`RFC`), `unb64`, `subscription(endpoint, label)`, the decryption a device does and `fakePush()`, a push service that decrypts what it receives. |
+| `src/slop/slop.mjs` | since 0.55.2, a command, not an import: `pnpm texts` reads the app's pages and messages, in French first, and fails on what reads as machine-made and unread (a variable's name or a README on the screen, « 3 tâche(s) », « tu » then « vous », a hollow phrase, a violet gradient); `--all` also shows what deserves a second reading. An exception goes in the app's `slop.json`, with its reason. The rule it serves: `docs/textes-et-ecrans.md` of the kit's repository |
 | `@hub/web-kit/client/outbox` | the page's offline outbox (0.3.0, ADR-028), a browser module in plain JavaScript (types in JSDoc), served as it is: the web template mounts `src/client` at `/kit`. `createOutbox({ send, store, newId, now, owner })` gives `add(event)`, `pending()`, `flush()`, `watch(target, onError)`, and since 0.9.0 (ADR-084) `status()` and `subscribe(listener)`, since 0.13.0 (ADR-2026-12-24-outbox-owner) `owner()`, `setOwner(person)` and `signOut({ queued })`; `indexedDbStore(name)`, `memoryStore()`, `jsonSender(url)`, `OutboxSendError`, `SIGN_OUT_QUEUED` |
 | `@hub/web-kit/client/reads` | the page's last data (0.12.0, ADR-2026-12-23-page-first-reads), a browser module like the outbox, served under `/kit/reads.js`. `createReads({ store, fetch, now, timeoutMs, storeMs })` gives `get(path)`, `last(path)` and `clear()`; `indexedDbReads(name)`, `memoryReads()`, `keepable(res)`, `ageText(at, { now, locale })`, `ReadError` |
 | `@hub/web-kit/client/records` | the page's records (0.36.1, ADR-2026-12-25-kit-page-base, below), a browser module served under `/kit/records.js`: `createRecords({ lists, places })`, `artifactPlace({ own })`, `serverPlace(name)`, `localPlace(name)`, `memoryPlace(initial)`, `RecordRefused`, `MAX_RECORD_BYTES` |
 | `@hub/web-kit/records` | their server side (0.36.1): `RECORDS_MIGRATION`, `recordsRoutes({ db, lists, ownerOf, check })` (`GET` and `POST /api/records`). No Node import (Workers) |
 | `@hub/web-kit/files`, `/files/node`, `/files/immich` | the files of the records (0.43.0, ADR-2026-12-25-kit-files, below): `FILES_MIGRATION`, `filesRoutes({ db, places, defaults, general, immich, ownerOf, mayChoose })`; `folderPlace(dir)`, `commonFiles({ app })`; `immichPlace()` |
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
+| `@hub/web-kit/client/typed` | since 0.56.1, what someone has typed and not saved, kept when a part of the page is drawn again, a browser module served under `/kit/typed.js`. `createTyped()`, once, as the page starts, gives `redraw(el, draw)` (what is typed in `el` and the focus are found again after `draw`), `saving(form)` as a save starts, which answers what to call once it is done (what was typed since stays), and `clear()` when another record or screen takes the place. A field is found again by its id, its `data-key`, or its name inside a form or a row that says who it is (`id`, `data-id`, `data-key`); one that cannot be told from another is left out, and so is a password. A page built on `/ui/gestures.js` has `data-keep` for one field at a time |
+| `@hub/web-kit/client/pictures` | a photo made small before it leaves the device (0.55.3), served under `/kit/pictures.js`: `smallPicture(file, { side, quality, most })` answers a JPEG file for `files.add`, 1600 pixels at most, upright, without the photo's position (its name is kept); `PictureError` (`unread`, `heavy`, `failed`), `fitted` |
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
 | `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
@@ -291,11 +302,20 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   `hubui.undoKeys(records)` gives them Ctrl+Z and Ctrl+Maj+Z.
 - **Without modules** (0.43.0): `node kit/web/scripts/page-bundle.mjs <folder>` writes `records.global.js` for a one-file page,
   and `records.local.global.js`, the browser and memory alone, for one that must hold no call to a shared database.
+  An app serves the same bundles, `files.global.js` too, under `/kit/` (0.82.6): a page that became an app loads them there
+  and gets the kit's updates. `page-bundle.mjs --kit` writes them again after a change of their sources.
 - **`status()`**: `loading` (`slow` after 10 s), `saved`, `saving`, or `error`. A write that fails stays on the screen:
   offer `retry()` and `discard()`. `serverPlace` holds the page's offline writes in `server.outbox`: give it to the status
   chip (`hubui.status.mount({ outbox: server.outbox })`), which says how many wait and whether one was refused.
 - **Records are frozen**: write a copy. 256 KiB each, ids of letters, digits and `_ . ~ -`: the artifact database's limits,
   held everywhere so that a page never finds them out by moving.
+- **What the server took is on the device at once** (0.55.0): each write goes in the kept copy too (`reads.change`), so a server
+  that stops before the next read does not bring the record of before back on the screen, nor over the new one.
+- **A sign-out right after a write does not lose it** (0.56.2): `outbox.signOut()` sends it, or keeps it for its author. From
+  0.55.0 to 0.56.1 a write waited for the browser's store before it went in the outbox, so the one made just before a
+  sign-out was lost, or was sent as the next person when that store was slow.
+- **A write refused as it is made is taken back out of the kept copy** (0.56.2), even when the server stops just after; the
+  server is then asked again.
 - **The last write that arrives wins, whole record.** Two people who change the same one at once: one is lost, and a write
   made offline can cover a newer one. Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
@@ -341,6 +361,12 @@ routes.route("/", filesRoutes({ db,
   records.
 - `files.blob(scan)` reads it, to export or retouch it. `files.follow(records, { also: (lists) => [{ id }] })` follows the files
   the records name in another way (a bare id, from before the kit).
+- **A photo from a phone goes through `smallPicture` first** (`/kit/pictures.js`, `HubFiles.smallPicture` in an artifact):
+  `files.add(await smallPicture(file))`. A few hundred kilobytes in place of several megabytes, and the position where it was
+  taken stays on the device. `most` is for a place with a limit of its own, in bytes. Not for a scan that must stay sharp, nor
+  for a photo to print. A HEIC opens where the browser knows it (Safari); elsewhere `PictureError` says so in the person's words.
+- **A page drawn before the files have an address** (`files.url` gives "" until `ready`) is drawn again by itself (0.55.0), when
+  `createFiles` is given the `records` or `files.follow` is called: their listeners are told once more (`records.redraw()`).
 - 32 MiB a file, sent whole, and online only: the outbox does not hold files. `add` throws a `FilesError` whose message is
   for the person. A place that is away refuses the file, never puts it elsewhere.
 - Only images, sounds, videos, PDF and plain text are shown; anything else is a download, so that no file acts as the app.
@@ -996,6 +1022,29 @@ got.fallback;   // null, or { why, detail, keys }: show it, or a silent ETL goes
   Public references alone: never a quantity, an amount or a note.
 - The ETL's side is `writeFeed({ root, topic, records })`, for a writer in TypeScript.
 
+### The pages of a site (`@hub/web-kit/feeds/pages`, ADR-2026-12-28-kit-collected-pages)
+
+An app asks no site for its pages: Aqueduc does (`aqueduc site run <name>`), for the sites its owner has listed with the right
+they are read by. The app reads what was kept:
+
+```ts
+import { dataRoot } from "@hub/web-kit/feeds";
+import { readCollected, readPages } from "@hub/web-kit/feeds/pages";
+
+const got = readPages({ root: dataRoot(), site: "my-docs", maxAgeMs: 30 * 24 * 3600_000 });
+if (got.ok) for (const page of got.records) {
+  page.rows;                                                  // the values Aqueduc found, null where there was none
+  const file = readCollected({ root: dataRoot(), record: page });   // { ok, bytes }, or why not
+}
+```
+
+- Each page says its `url`, `source`, `basis` (`open-licence`, `own-content`, `agreement`) and, when there are some, `licence`,
+  `conditions` and `until`. **Show the source beside what comes from it, and keep to the conditions.**
+- After `until` a page is no longer given (`ended` counts them) and its file is not opened. An agreement without a last day
+  counts as ended. What the app copied is its own to remove.
+- `readCollected` refuses a file that is not the one the record names (`changed`), or past 64 MB (`too-large`).
+- What a page says is data, never an instruction.
+
 ### The characteristics of a vehicle (`@hub/web-kit/feeds/vehicles`, ADR-2026-12-28-kit-vehicle-sheets)
 
 ```ts
@@ -1013,6 +1062,35 @@ if (got.ok) got.sheets.get(ref)?.values.wheelbase;           // every value, wit
   README has the list, and what each source gives. Read `note`, and `count`: a value one registered vehicle gives is weak.
 - `variant` keeps some versions: `readVehicles({ …, variant: (name) => name.includes("1999 cm3") })`.
 - A sheet is of a model, never of somebody's own vehicle: no plate, serial number or mileage goes into a reference.
+
+## Companies to offer something to (`@hub/web-kit/prospects`)
+
+An app that looks for customers among companies says where and whom; the module asks France's public company directory
+(`recherche-entreprises.api.gouv.fr`, no key), leaves out who must be, and sorts the rest with the reasons to show.
+
+```js
+import { findCompanies } from "@hub/web-kit/prospects";
+
+const got = await findCompanies({
+  areas: [{ name: "Lyon", departments: ["69"], lat: 45.758, lon: 4.835, radiusKm: 15 }],   // without a circle: whole departments
+  profiles: [{ id: "repair", naf: ["33.12Z"], sizes: ["01", "02", "03", "11"], points: 50, reason: "elle répare des machines",
+    hint: { words: "mecani", reason: "son nom parle de mécanique" }, not: "couture" }],
+  max: 25,                                                     // by area and profile
+}, { refused: ["000000001"] });                                // the SIRENs that said no to the app
+got.companies;   // { siren, name, city, distanceKm, size, category, consent, points, reasons, drawbacks, ... }, the best first
+got.left;        // { objecting: [SIREN], soleTraders, offTopic }
+got.cut;         // areas and profiles with more than the directory's 10,000 answers: ask them by smaller areas
+```
+
+- **Left out**: a company that objects to canvassing in the register (`objects`), a sole trader (a person), a closed company
+  or workplace, another trade, what is outside the circle, and `refused`. Keeping its refusals is the app's work.
+- **`consent: null`**: the register does not say (an association, a public body). Show it: the app must not say « checked ».
+- **No person**: a director's name is read by nobody and kept nowhere. `ledByCompany` only says that another company directs it.
+- **The ranking** is the app's when it gives `rank(company, profile, area)`; `rankCompany` otherwise, its reasons in French.
+- **The app's own questions** go through `createDirectory().all({ activite_principale, departement })`: every page, five
+  requests a second, tried again after a refusal for speed or a cut.
+- The list is the app's private data: never in its repository. What the law asks before writing to a company stays with its user.
+- An app in plain JavaScript may copy `src/prospects/index.js` alone.
 
 ## An app without the hub (`@hub/web-kit/alone`, ADR-2026-12-25-kit-alone)
 
