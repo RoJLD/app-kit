@@ -1,94 +1,164 @@
 // @vitest-environment happy-dom
 // What is typed and not saved survives a redraw (client/typed.js), on an invented page.
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTyped } from "../src/client/typed.js";
 
-let root: HTMLElement;
+let root: HTMLElement, typed: ReturnType<typeof createTyped>;
 const at = <T extends HTMLElement = HTMLInputElement>(sel: string) => root.querySelector<T>(sel)!;
-beforeEach(() => { document.body.innerHTML = "<main></main>"; root = document.querySelector("main")!; });
 const draw = (html: string) => { root.innerHTML = html; };
+const told = (el: Element, type = "input") => el.dispatchEvent(new Event(type, { bubbles: true }));
+/** As someone does: the value, then its event. */
+const type = (el: HTMLInputElement, v: string | boolean) => { if (typeof v === "boolean") el.checked = v; else el.value = v; told(el); return el; };
+const values = () => [...root.querySelectorAll("input")].map((e) => e.value);
+
+beforeEach(() => { document.body.innerHTML = '<main id="here"></main>'; root = document.querySelector("main")!; typed = createTyped(); });
+afterEach(() => typed.stop());
 
 describe("what is typed, drawn again", () => {
   it("comes back: a text, a tick, a choice, several choices, a note", () => {
     const html = `<input id="name" value="Fern"><input id="sun" type="checkbox"><select id="stage"><option>young<option>adult</select>
       <select id="rooms" multiple><option>hall<option>kitchen<option>attic</select><textarea id="note"></textarea>`;
     draw(html);
-    at("#name").value = "Ivy"; at("#sun").checked = true; at("#stage").value = "adult"; at("#note").value = "by the door";
+    type(at("#name"), "Ivy"); type(at("#sun"), true); type(at("#stage"), "adult"); type(at("#note"), "by the door");
     for (const i of [0, 2]) at<HTMLSelectElement>("#rooms").options[i]!.selected = true;
-    createTyped().redraw(root, () => draw(html));
+    told(at("#rooms"), "change");
+    // again and again: what was put back is still what someone typed
+    for (let i = 0; i < 3; i++) typed.redraw(root, () => draw(html));
     expect([at("#name").value, at("#sun").checked, at("#stage").value, at("#note").value]).toEqual(["Ivy", true, "adult", "by the door"]);
     expect([...at<HTMLSelectElement>("#rooms").options].map((o) => o.selected)).toEqual([true, false, true]);
   });
 
-  it("leaves a field nobody touched to the page, and a choice no longer offered", () => {
-    draw('<input id="pot" value="12"><select id="zone"><option value="">none<option>south</select>');
-    at("#zone").value = "south";
-    createTyped().redraw(root, () => draw('<input id="pot" value="15"><select id="zone"><option value="">none</select>'));
-    expect([at("#pot").value, at("#zone").value]).toEqual(["15", ""]);
+  it("leaves a field nobody touched to the page, though a script set it, and a choice no longer offered", () => {
+    const page = (days: string, zones: string) => { draw(`<input id="pot" value="${days}"><input id="days"><select id="zone"><option value="">none${zones}</select>`); at("#days").value = days; };
+    page("12", "<option>south");
+    type(at("#zone"), "south");
+    typed.redraw(root, () => page("15", ""));
+    expect([at("#pot").value, at("#days").value, at("#zone").value]).toEqual(["15", "15", ""]);
+  });
+
+  it("keeps the radio chosen by hand, and the page's when it is no longer offered", () => {
+    const radios = (...of: string[]) => `<form id="f">${of.map((v) => `<input type="radio" name="size" value="${v}"${v === "s" ? " checked" : ""}>`).join("")}</form>`;
+    const picked = () => [...root.querySelectorAll<HTMLInputElement>("input")].filter((e) => e.checked).map((e) => e.value);
+    draw(radios("s", "m", "l"));
+    type(at("[value=m]"), true);
+    typed.redraw(root, () => draw(radios("s", "m", "l")));
+    expect(picked()).toEqual(["m"]);
+    typed.redraw(root, () => draw(radios("s", "l")));
+    expect(picked()).toEqual(["s"]);
   });
 
   it("finds a field with no id by its name and what is around it, wherever its row went", () => {
-    const rows = (...ids: string[]) => ids.map((id) => `<form data-dev="${id}"><input name="task"></form><p data-id="${id}"><input name="days" value="7"></p>`).join("");
+    // a form's own field may be named « id »
+    const rows = (...ids: string[]) => ids.map((id) => `<form data-dev="${id}"><input name="task"><input name="id" type="hidden"></form><p data-id="${id}"><input name="days" value="7"></p>`).join("");
     draw(rows("a", "b"));
-    at('[data-dev=b] [name="task"]').value = "Rinse"; at('[data-id=b] [name="days"]').value = "30";
-    createTyped().redraw(root, () => draw(rows("c", "b", "a")));
-    expect([...root.querySelectorAll("input")].map((e) => e.value)).toEqual(["", "7", "Rinse", "30", "", "7"]);
+    type(at('[data-dev=b] [name="task"]'), "Rinse"); type(at('[data-id=b] [name="days"]'), "30");
+    typed.redraw(root, () => draw(rows("c", "b", "a")));
+    expect(values().filter((_v, i) => i % 3 !== 1)).toEqual(["", "7", "Rinse", "30", "", "7"]);
+    typed.redraw(root, () => draw(rows("a", "c")));
+    expect(values().filter((_v, i) => i % 3 !== 1)).toEqual(["", "7", "", "7"]);
   });
 
-  it("never gives a neighbour what cannot be told apart", () => {
-    const html = '<div><input name="task"></div><div><input name="task"></div>';
+  it("never gives another field what cannot be told apart, in a row or from another screen", () => {
+    const html = '<form id="f"><input name="task"><input name="task"></form><input name="title">';
     draw(html);
-    root.querySelectorAll("input")[1]!.value = "Rinse";
-    createTyped().redraw(root, () => draw(html));
-    expect([...root.querySelectorAll("input")].map((e) => e.value)).toEqual(["", ""]);
+    type(root.querySelectorAll("input")[1]!, "Rinse"); type(at("[name=title]"), "One");
+    typed.redraw(root, () => draw(html));
+    expect(values()).toEqual(["", "", ""]);
   });
 
   it("leaves out a password and what asks to be", () => {
     const html = '<input id="key" type="password"><input id="q" data-keep="off">';
     draw(html);
-    at("#key").value = "typed"; at("#q").value = "typed";
-    createTyped().redraw(root, () => draw(html));
-    expect([at("#key").value, at("#q").value]).toEqual(["", ""]);
+    type(at("#key"), "typed"); type(at("#q"), "typed");
+    typed.redraw(root, () => draw(html));
+    expect(values()).toEqual(["", ""]);
   });
 
   it("keeps the focus and the cursor, unless the drawing chose another", () => {
     const html = '<form id="add"><input name="task"><button name="go">Go</button></form><input id="other">';
-    const typed = createTyped();
     draw(html);
-    at("[name=task]").value = "Rinse"; at("[name=task]").focus(); at("[name=task]").setSelectionRange(2, 3);
+    type(at("[name=task]"), "Rinse").focus(); at("[name=task]").setSelectionRange(2, 3);
     typed.redraw(root, () => draw(html));
     expect(document.activeElement).toBe(at("[name=task]"));
     expect([at("[name=task]").selectionStart, at("[name=task]").selectionEnd]).toEqual([2, 3]);
     typed.redraw(root, () => { draw(html); at("#other").focus(); });
     expect(document.activeElement).toBe(at("#other"));
   });
+
+  it("lets a page that saves on change do it before the drawing, and gives the focus back", () => {
+    let days = "7";
+    const page = () => typed.redraw(root, () => draw(`<input id="note"><input id="days" value="${days}">`));
+    page();
+    type(at("#note"), "spots");
+    at("#days").addEventListener("blur", (e) => { days = (e.target as HTMLInputElement).value; typed.forget(e.target); page(); });
+    at("#days").focus(); type(at("#days"), "30");
+    page();
+    expect(values()).toEqual(["spots", "30"]);
+    expect(document.activeElement).toBe(at("#days"));
+  });
+
+  it("holds through a drawing inside another, and two in a row before the return", () => {
+    const html = '<input id="a"><section id="in"><input id="b"></section>';
+    draw(html);
+    type(at("#a"), "1"); type(at("#b"), "2");
+    typed.redraw(root, () => { draw(html); typed.redraw(at("#in"), () => { at("#in").innerHTML = '<input id="b">'; }); });
+    expect(values()).toEqual(["1", "2"]);
+    // a browser says « change » of the field in use as it is taken away: its handler draws, then the first drawing writes over
+    typed.redraw(root, () => { typed.redraw(root, () => draw(html)); draw(html); });
+    expect(values()).toEqual(["1", "2"]);
+    typed.keep(root); draw(html); typed.keep(root); draw(html); typed.restore(root);
+    expect(values()).toEqual(["1", "2"]);
+  });
+
+  it("is put back even when the drawing fails halfway; a drawing that waits is refused", () => {
+    draw('<input id="a">'); type(at("#a"), "1");
+    expect(() => typed.redraw(root, () => { draw('<input id="a">'); throw new Error("no"); })).toThrow("no");
+    expect(at("#a").value).toBe("1");
+    expect(() => typed.redraw(root, async () => {})).toThrow(/draw at once/);
+  });
 });
 
 describe("what was saved or given up", () => {
+  const FORM = '<form id="add"><input name="task"><input id="days" value="7"></form><input id="name" value="Fern"><input id="note">';
+  const fill = () => { draw(FORM); type(at("[name=task]"), "Rinse"); type(at("#days"), "30"); type(at("#name"), "Ivy"); type(at("#note"), "spots"); };
+
   it("is not typed again: a form, a field", () => {
-    const html = '<form id="add"><input name="task"><input id="days" value="7"></form><input id="name" value="Fern"><input id="hl-note">';
-    const typed = createTyped();
-    draw(html);
-    at("[name=task]").value = "Rinse"; at("#days").value = "30"; at("#name").value = "Ivy"; at("#hl-note").value = "spots";
-    typed.forget(at("#add"));
-    typed.forget(at("#hl-note"));
-    typed.redraw(root, () => draw(html));
-    expect([at("[name=task]").value, at("#days").value, at("#name").value, at("#hl-note").value]).toEqual(["", "7", "Ivy", ""]);
+    fill();
+    typed.forget(at("#add")); typed.forget(at("#note"));
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["", "7", "Ivy", ""]);
   });
 
-  it("waits for a field drawn later, unless forgotten or cleared meanwhile", () => {
-    const html = '<input id="a"><input id="b">', typed = createTyped();
-    const away = () => { draw(html); at("#a").value = "1"; at("#b").value = "2"; typed.keep(root); draw(""); typed.restore(root); typed.keep(root); };
-    away(); typed.forget(root, "a"); draw(html); typed.restore(root);
-    expect([at("#a").value, at("#b").value]).toEqual(["", "2"]);
-    away(); typed.clear(); draw(html); typed.restore(root);
-    expect([at("#a").value, at("#b").value]).toEqual(["", ""]);
+  it("is found again when the page was drawn during the save, but not what someone typed since", () => {
+    fill();
+    const form = at("#add");
+    typed.redraw(root, () => draw(FORM));
+    type(at("#days"), "31");
+    typed.forget(form);
+    expect(values()).toEqual(["", "31", "Ivy", "spots"]);
+    // the form gone meanwhile: nothing of it waits
+    const again = at("#add");
+    typed.redraw(root, () => draw(""));
+    typed.forget(again);
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["", "7", "Ivy", "spots"]);
   });
 
-  it("is put back even when the drawing fails halfway", () => {
-    const typed = createTyped();
-    draw('<input id="a">'); at("#a").value = "1";
-    expect(() => typed.redraw(root, () => { draw('<input id="a">'); throw new Error("no"); })).toThrow("no");
-    expect(at("#a").value).toBe("1");
+  it("waits for a field drawn later, unless cleared meanwhile", () => {
+    fill();
+    typed.redraw(root, () => draw(""));
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["Rinse", "30", "Ivy", "spots"]);
+    typed.redraw(root, () => draw(""));
+    typed.clear();
+    typed.redraw(root, () => draw(FORM));
+    expect(values()).toEqual(["", "7", "Fern", ""]);
+  });
+
+  it("does not go from a record to another in the same form", () => {
+    fill();
+    typed.clear();
+    typed.redraw(root, () => draw(FORM.replace("Fern", "Moss")));
+    expect(values()).toEqual(["", "7", "Moss", ""]);
   });
 });
