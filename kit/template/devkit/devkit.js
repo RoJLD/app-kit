@@ -48,8 +48,8 @@
  *   at most 60 elements. window.hubKit.a11yScan() returns the pass as JSON ({ kind: 'hubkit.a11y/v1', axe, tags,
  *   count, violations }) without pinning; hub.ps1 check -Ui -A11y runs the same rules headless.
  * - Room (kit 0.83.0, ADR-2026-12-26-kit-floating-room): while its bar shows, the page ends 76 px lower
- *   (--ui-float-room on html, the same name as ui/base.css), so the bar never covers the last line; an app sets the name
- *   to 0px on :root to do without.
+ *   (--ui-float-room on html, the same name as ui/base.css), so the bar never covers the last line; an app sets that
+ *   name and --ui-float-room-top, the bar's room when it is moved to the top, to 0px on :root to do without.
  * - Place (kit 0.83.0, ADR-2026-12-26-kit-movable-pieces): the bar and the status chip (ui/status.js) are dragged from
  *   corner to corner, by mouse, finger or pen; Shift and an arrow move the one that has the focus; a right click, a
  *   long press or the menu key opens « Place des boutons », a button per corner and the way back to the default. The
