@@ -33,6 +33,7 @@ To see the finished app first: `node example.mjs ../books-example`.
 | `kit/template-web/`, `kit/template/` | what a new app starts from: its server, its page, its tests, its CI |
 | `kit/template-service/` | the same without a page: `--template service` |
 | `kit/web/` | the shared code (`@hub/web-kit`), copied into each app: [its reference](kit/web/README.md) |
+| `docs/` | [your first app](docs/getting-started.md), and [the rule for texts and screens](docs/textes-et-ecrans.md), in French |
 | `contracts/` | two file formats the shared code writes, and the checker its tests use |
 
 An app is yours alone: it holds a copy of the kit, and nothing in it calls home. You can stop using the kit at any time.
