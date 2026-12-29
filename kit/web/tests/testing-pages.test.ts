@@ -171,6 +171,13 @@ ${SERVER(true)}`);
     await expect(startApp({ root, env: ENV })).rejects.toThrow(/the app did not start: [\s\S]*no water/);
   });
 
+  it("waits for a slow server as long as it is told", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts"), server = readFileSync(file, "utf8");
+    writeFileSync(file, `await new Promise((ok) => setTimeout(ok, 1500));\n${server}`);
+    await expect(startApp({ root, env: ENV, startMs: 500 })).rejects.toThrow(/did not answer in 0.5 s/);
+    await (await startApp({ root, env: ENV, startMs: 60_000 })).stop();
+  }, 120_000);
+
   it("ends by itself, its folder with it, when its test is killed", async () => {
     const root = garden(), said = join(root, "said"), pages = pathToFileURL(join(import.meta.dirname, "..", "src", "testing", "pages.ts")).href;
     writeFileSync(join(root, "src", "node", "server.ts"), `writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.pid, process.env.GARDEN_DB]));\n${SERVER(true)}`);
