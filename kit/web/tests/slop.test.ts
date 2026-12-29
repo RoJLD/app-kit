@@ -73,6 +73,9 @@ it("reads a script to its end: a division, an escape, a string left open, Window
 
 it("reads a page's own scripts, not its data", () => {
   expect(check("a.html", "<p>Là</p>\n<script type=module>\nsay('Une erreur est survenue')</script>").map((f) => f.line)).toEqual([3]);
+  for (const type of ['type="module"', "type='module'", 'type="text/javascript" defer', ""]) {
+    expect(check("a.html", `<script ${type}>say("Une erreur est survenue")</script>`).map((f) => f.rule), type).toEqual(["erreur-vague"]);
+  }
   expect(check("a.html", "<script type='application/json'>{\"a\": \"Une erreur est survenue\"}</script>")).toEqual([]);
 });
 
@@ -101,11 +104,12 @@ it("one way to address people: the rarer is to change, a noun or a name is neith
   expect(checkApp(appOf({ "web/a.js": 'a("Ajoutez une liste"); b("Rangez vos livres"); c("Range tes livres")' })).map((f) => [f.text, f.says])).toEqual([["Range tes livres", "Le reste de l'app dit « vous »."]]);
   expect(found({ "web/a.js": 'a("Ajoute ta liste"); b("Rendez-vous chez le dentiste"); c("Martinez Paul"); d("Gomez & fils")' })).toEqual([]);
   expect(found({ "web/a.js": 'a("Ajoutez une liste"); b("Un ton plus clair")' })).toEqual([]);
+  expect(found({ "web/a.js": 'a("Ajoute ta liste"); console.warn("Ouvrez la page"); b("Range tes livres")' })).toEqual([]);
   expect(found({ "web/a.js": 'a("Ajoute ta liste")', "web/a.css": 'p::after { content: "Ouvrez là" }', "src/a.ts": 'a("Ouvrez l\'app")' })).toEqual([]);
 });
 
 it("the server's messages by three rules, not its prompts nor its console", () => {
-  expect(found({ "src/a.ts": `${VAGUE}; b("Choisis un domaine — la liste se réordonne ensuite."); console.error("La variable MON_APP_CLE manque ici")` })).toEqual(["erreur-vague src/a.ts"]);
+  expect(found({ "src/a.ts": `${VAGUE}; b("Choisis un domaine — la liste se réordonne ensuite."); console.error(e, "La variable MON_APP_CLE manque ici")` })).toEqual(["erreur-vague src/a.ts"]);
 });
 
 it("the app's own folders, not the kit's, the tests' nor what is built; a site's pages at its root", () => {
@@ -117,8 +121,7 @@ it("the app's own folders, not the kit's, the tests' nor what is built; a site's
 it("an exception has its reason, whatever the apostrophe", () => {
   const app = (slop: string) => appOf({ "web/a.js": 'a("N’hésitez pas à écrire")', "slop.json": slop });
   expect(checkApp(app('\uFEFF{ "allowed": { "N\'hésitez pas": "le texte d\'une autre app, cité" } }'))).toEqual([]);
-  expect(checkApp(app("null"))).toHaveLength(1);
-  for (const [slop, why] of [['{ "allowed": { "N\'hésitez pas": " " } }', "raison"], ['{ "allowed": { "": "tout" } }', "vide"], ["{", "JSON"]] as const) {
+  for (const [slop, why] of [['{ "allowed": { "N\'hésitez pas": " " } }', "raison"], ['{ "allowed": { "": "tout" } }', "vide"], ["{", "JSON"], ["null", "attend"], ['{ "allowed": ["erreur"] }', "attend"], ['{ "alowed": {} }', "attend"]] as const) {
     expect(run(app(slop))).toEqual({ code: 2, said: expect.stringContaining(why) });
   }
 });

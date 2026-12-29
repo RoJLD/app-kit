@@ -121,6 +121,9 @@ export function strings(src) {
   return out;
 }
 
+// What the console says is for whoever runs the app.
+const CONSOLE = /\bconsole\.\w+\([^;\n]*$/;
+
 /**
  * The texts of a file, one by one. HTML written inside a JS string is read as HTML, and a page's own scripts as scripts.
  * @param {string} file @param {string} src @returns {Text[]}
@@ -128,11 +131,11 @@ export function strings(src) {
 export function texts(file, src) {
   if (/\.html?$/.test(file)) {
     const inside = [...src.matchAll(/(<script\b([^>]*)>)([\s\S]*?)<\/script\s*>/gi)]
-      .filter(([, , attributes = ""]) => !/\btype\s*=\s*["']?(?!module|text\/javascript)/i.test(attributes))
+      .filter(([, , attributes = ""]) => !/\btype\s*=\s*(?!["']?(?:module|text\/javascript))/i.test(attributes))
       .flatMap((m) => texts("page.js", m[3] ?? "").map((t) => ({ at: m.index + (m[1] ?? "").length + t.at, text: t.text })));
     return [...fromHtml(src), ...inside];
   }
-  return strings(src).flatMap((s) => (/<[a-z/][^>]*>/i.test(s.text)
+  return strings(src).filter((s) => !CONSOLE.test(src.slice(Math.max(0, s.at - 200), s.at))).flatMap((s) => (/<[a-z/][^>]*>/i.test(s.text)
     ? fromHtml(s.text).map((t) => ({ at: s.at, text: t.text }))
     : [{ at: s.at, text: s.text.replace(/\s+/g, " ").trim() }]));
 }
@@ -225,8 +228,6 @@ export function check(file, src, server = false) {
   if (/\.(?:html?|js|mjs|ts)$/.test(file)) {
     for (const { at, text } of texts(file, src)) {
       if (!text || !isProse(text)) continue;
-      // What a server's console says is for whoever runs it.
-      if (/\bconsole\.\w+\(\s*$/.test(src.slice(Math.max(0, at - 80), at))) continue;
       const t = straight(text);
       for (const r of TEXT_RULES) if ((!server || r.server) && r.test(t)) add(r, at, text);
     }
@@ -258,7 +259,8 @@ export function checkApp(root) {
   /** @type {Record<string, unknown>} */
   let given = {};
   if (existsSync(setting)) {
-    try { given = JSON.parse(readFileSync(setting, "utf8").replace(/^\uFEFF/, ""))?.allowed ?? {}; } catch { throw new Error("slop.json n'est pas du JSON lisible"); }
+    try { given = JSON.parse(readFileSync(setting, "utf8").replace(/^\uFEFF/, ""))?.allowed; } catch { throw new Error("slop.json n'est pas du JSON lisible"); }
+    if (!given || typeof given !== "object" || Array.isArray(given)) throw new Error('slop.json : il attend { "allowed": { "un bout du texte": "la raison" } }');
   }
   for (const [k, why] of Object.entries(given)) {
     if (!k.trim()) throw new Error("slop.json : une exception vide couvrirait tout");

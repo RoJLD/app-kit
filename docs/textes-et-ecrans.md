@@ -100,7 +100,8 @@ le nouveau à côté.
 
 Il lit les fichiers, pas la page affichée : un texte construit morceau par morceau, un chevauchement ou un bouton qui cache une
 ligne lui échappent. Il laisse de côté les tests, les exemples et les morceaux du kit (`vendor/`, et `ui/`, `devkit/`, `bus/` à la
-racine). Du serveur (`src/`), il ne lit que les messages courts : variables, pluriels et erreurs vagues. Il connaît le français, et quelques formules anglaises.
+racine). Au serveur (`src/`), il n'applique que trois règles :
+`technique`, `pluriel` et `erreur-vague`. Il connaît le français, et quelques formules anglaises.
 
 Les signes d'écriture viennent de la page « Signs of AI writing » de Wikipédia, triés pour des textes d'app en français. Ses
 conseils pour un article (donner son avis, varier le rythme, laisser du désordre) ne valent pas pour un bouton ou un message.
