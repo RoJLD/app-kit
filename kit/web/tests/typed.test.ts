@@ -117,16 +117,24 @@ describe("what is typed, drawn again", () => {
     expect(document.activeElement).toBe(at("#other"));
   });
 
-  it("lets a page that saves on change do it before the drawing, and gives the focus back", () => {
-    let days = "7";
-    const page = () => typed.redraw(root, () => draw(`<input id="note"><input id="days" value="${days}">`));
+  it("says « change » once, as the field is left, however often it was drawn again under the hand", () => {
+    const sent: string[] = [], onChange = (e: Event) => sent.push((e.target as HTMLInputElement).value);
+    root.addEventListener("change", onChange);
+    const page = () => typed.redraw(root, () => draw('<input id="note"><input id="days" value="7">'));
     page();
-    type(at("#note"), "spots");
-    at("#days").addEventListener("blur", (e) => { days = (e.target as HTMLInputElement).value; typed.saving(e.target)(); page(); });
-    at("#days").focus(); type(at("#days"), "30");
+    at("#days").focus(); type(at("#days"), "3");
+    page(); page();
+    expect([sent, values(), document.activeElement === at("#days")]).toEqual([[], ["", "3"], true]);
+    type(at("#days"), "30");
     page();
-    expect(values()).toEqual(["spots", "30"]);
-    expect(document.activeElement).toBe(at("#days"));
+    at("#days").blur();
+    expect(sent).toEqual(["30"]);
+    // the browser said it itself
+    at("#days").focus(); type(at("#days"), "31"); page(); type(at("#days"), "32"); told(at("#days"), "change"); at("#days").blur();
+    expect(sent).toEqual(["30", "32"]);
+    // back to what the page shows: nothing to save
+    at("#days").focus(); type(at("#days"), "8"); page(); type(at("#days"), "7"); at("#days").blur();
+    expect(sent).toEqual(["30", "32"]);
   });
 
   it("holds through a drawing inside another, and two in a row before the return", () => {
@@ -211,6 +219,20 @@ describe("what was saved or given up", () => {
     told(at("#add"), "reset");
     typed.redraw(root, () => draw(FORM));
     expect(values()).toEqual(["", "7", "Ivy", "spots"]);
+  });
+
+  it("leaves the cursor where it is in a field that saves itself and is still in use", () => {
+    draw('<input id="name" value="Fern">');
+    const name = type(at("#name"), "Ivy"), saved = typed.saving(name);
+    name.focus(); name.setSelectionRange(3, 3);
+    typed.redraw(root, () => draw('<input id="name" value="Fern">')); // another answer, during the save
+    saved();
+    expect([at("#name").value, at("#name").selectionStart]).toEqual(["Ivy", 3]);
+    typed.redraw(root, () => draw('<input id="name" value="Ivy">'));
+    expect([at("#name").value, document.activeElement === at("#name"), at("#name").selectionStart]).toEqual(["Ivy", true, 3]);
+    // no longer kept: the page's next value is taken
+    typed.redraw(root, () => draw('<input id="name" value="Moss">'));
+    expect(at("#name").value).toBe("Moss");
   });
 
   it("goes with the reset of its own form, wherever the field is", () => {

@@ -15,6 +15,10 @@
 // held. One that nobody touched takes the page's new value, whether the page wrote it in its HTML or set it by script. A
 // field that is not drawn for a while finds its text again when it comes back, until clear().
 //
+// A drawing under the hand does not make a field say « change »: it says it once, as it is left, so a page that saves each
+// field as it is left saves no half of a word. A page that goes to another record leaves the field first
+// (document.activeElement.blur()), for it to be saved where it was typed.
+//
 // A field is found again by its id, its data-key, or its name with what is around it: a form, or a row with a data-key or
 // a data-id, or an element with an id inside what is drawn. A field that has none of these, and two that
 // answer to the same words, are left out: give them an id. A password, a file, a slider and data-keep="off" are never kept.
@@ -68,7 +72,7 @@ function keyOf(el, root) {
 
 /** @param {{ document?: Document }} [options] */
 export function createTyped({ document: page = globalThis.document } = {}) {
-  /** @typedef {{ key: string, value: string | boolean, stamp: number }} Typed the stamp changes each time someone types */
+  /** @typedef {{ key: string, value: string | boolean, stamp: number, due?: boolean }} Typed the stamp changes each time someone types; due: no « change » since */
   /** What was typed, by its field's words, while its field is away. @type {Map<string, Typed>} */
   const held = new Map();
   /** The fields someone changed since the last clear(). @type {WeakMap<any, Typed>} */
@@ -77,7 +81,11 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   const shown = new WeakMap();
   /** What each field held when it last said so. @type {WeakMap<any, string | boolean>} */
   const said = new WeakMap();
+  /** The fields drawn again under the hand: the browser compares them with what they held then, and may say no « change ». @type {WeakSet<any>} */
+  const moved = new WeakSet();
   let drawing = 0, stamps = 0;
+  /** The field in use, that a drawing may take away. @type {any} */
+  let using = null;
 
   const isField = (/** @type {any} */ el) => !!el?.matches?.(FIELDS);
   const group = (/** @type {any} */ el) => /** @type {any[]} */ (Array.from(page.querySelectorAll("input[type=radio]"))).filter((r) => r.name === el.name && r.form === el.form);
@@ -85,14 +93,25 @@ export function createTyped({ document: page = globalThis.document } = {}) {
   const onType = (/** @type {any} */ e) => {
     const el = e.target;
     if (!isField(el)) return;
+    if (e.type === "change") {
+      if (drawing && el === using) return e.stopImmediatePropagation(); // some browsers say it as they take it away
+      const mine = touched.get(el);
+      if (mine) touched.set(el, { ...mine, due: false });
+    }
     const value = now(el);
     // « change » comes after « input », when the field is left, saved meanwhile or not: said twice, typed once
     if (e.type !== "input" && said.get(el) === value) return;
     said.set(el, value);
-    touched.set(el, { key: touched.get(el)?.key ?? keyOf(el), value, stamp: ++stamps });
+    touched.set(el, { key: touched.get(el)?.key ?? keyOf(el), value, stamp: ++stamps, due: e.type === "input" });
+  };
+  const onLeave = (/** @type {any} */ e) => {
+    const el = e.target;
+    if (drawing || !moved.delete(el) || !touched.get(el)?.due || now(el) === shown.get(el)) return;
+    el.dispatchEvent(new (page.defaultView ?? globalThis).Event("change", { bubbles: true }));
   };
   page.addEventListener("input", onType, true);
   page.addEventListener("change", onType, true);
+  page.addEventListener("focusout", onLeave, true);
   // a form put back to the page's values by its reset holds nothing of a hand
   const onReset = (/** @type {any} */ e) => { if (!e.defaultPrevented) for (const el of /** @type {any} */ (page.querySelectorAll(FIELDS))) if (el.form === e.target) { touched.delete(el); said.delete(el); } };
   page.addEventListener("reset", onReset);
@@ -142,13 +161,12 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       const key = was && was !== root && root.contains(was) ? keyOf(was, root) : "";
       let from = null, to = null;
       try { if (key) { from = was.selectionStart; to = was.selectionEnd; } } catch { from = null; } // some fields have none
-      // Some browsers say « change » of the field in use as the drawing takes it away, too late for a page that saves on it:
-      // said before, the drawing shows what was saved.
-      if (key && touched.has(was)) was.blur();
+      const outer = using;
+      using = key ? was : null;
       drawing++;
       /** @type {any} */
       let answered;
-      try { keep(root); answered = draw(); } finally { restore(root); drawing--; }
+      try { keep(root); answered = draw(); } finally { restore(root); drawing--; using = outer; }
       if (typeof answered?.then === "function") throw new TypeError("typed.redraw: wait for the data first, then draw at once");
       if (!key || page.activeElement === was) return;
       if (page.activeElement && page.activeElement !== page.body && page.activeElement !== was) return; // the drawing chose another
@@ -156,12 +174,13 @@ export function createTyped({ document: page = globalThis.document } = {}) {
       if (again.length !== 1) return;
       const el = /** @type {any} */ (again[0]);
       el.focus({ preventScroll: true });
+      if (el !== was && touched.has(el)) moved.add(el);
       try { if (typeof from === "number") el.setSelectionRange(from, to); } catch { /* not a field of text */ }
     },
     /**
      * As a save starts. Answers what to call once it is done: what these fields held is no longer kept, and what someone
-     * typed since still is. It changes nothing on the screen, but for a copy drawn during the save, which shows the page's
-     * values again.
+     * typed since still is. It changes nothing on the screen, but for a copy drawn during the save and not in use, which shows
+     * the page's values again.
      * @param {any} part a form, a field, a part of the page @returns {() => void}
      */
     saving(part) {
@@ -173,7 +192,8 @@ export function createTyped({ document: page = globalThis.document } = {}) {
           const mine = touched.get(el);
           if (!mine || !sent.has(mine.stamp)) continue;
           touched.delete(el);
-          if (sent.get(mine.stamp) === el) continue;
+          // the one in use is left as it is: writing in it would move its cursor, which the next drawing gives back
+          if (sent.get(mine.stamp) === el || el === page.activeElement) continue;
           const before = shown.get(el);
           if (el.type !== "radio") put(el, before);
           else if (before) before.checked = true;
@@ -184,6 +204,6 @@ export function createTyped({ document: page = globalThis.document } = {}) {
     /** Everything given up: another record, another screen. What the screen still shows is no longer kept. */
     clear() { held.clear(); touched = new WeakMap(); },
     /** Listens no more. */
-    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("reset", onReset); },
+    stop() { page.removeEventListener("input", onType, true); page.removeEventListener("change", onType, true); page.removeEventListener("focusout", onLeave, true); page.removeEventListener("reset", onReset); },
   };
 }
