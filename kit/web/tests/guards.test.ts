@@ -115,6 +115,13 @@ describe("HTTPS only", () => {
     expect(await hsts({ "x-forwarded-proto": "http" })).toBeNull();
   });
 
+  it("is not asked at an address with a port: the name is shared by every app of the computer", async () => {
+    const server = buildServer({ routes: routes(), port: 8830, allowedHosts: ["pc.example:8830"] });
+    const res = await server.request("http://127.0.0.1:8830/api/things", { headers: { host: "pc.example:8830", "x-forwarded-proto": "https" } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("strict-transport-security")).toBeNull();
+  });
+
   it("is asked on Workers, which answer by HTTPS", async () => {
     const worker = workerEntry({ originVar: "O", create: () => routes() });
     const res = await worker.fetch(new Request("https://app.example/api/things"), { DB: fakeD1(memoryDb(mkdtempSync(join(tmpdir(), "web-kit-guards-db-")))), O: "https://app.example" });
