@@ -4,7 +4,7 @@
 //
 //   it.skipIf(!findBrowser())("a click never empties what is being typed", async () => {
 //     expect(await probeApp({ root, env: { GARDEN_DB: "{tmp}/app.db" }, examples: [...], pages: ["/"] })).toEqual([]);
-//   }, 180_000);
+//   }, 300_000);
 //
 // The clicks are real, so the app must never be on its owner's data: env says where each of its stores goes, with {tmp}
 // for a folder made for this run and removed after it.
@@ -41,6 +41,8 @@ export interface AppStart {
   env?: Record<string, string>;
   /** The app keeps nothing in a file of its own. */
   stateless?: boolean;
+  /** How long its server may take to answer: 120 s by default, since a busy Windows machine takes 45 s for one that another starts in 2. */
+  startMs?: number;
 }
 export interface AppProbe extends AppStart {
   /** Its examples, at least two of each thing a list shows: a button that empties its neighbour's field needs a
@@ -50,7 +52,7 @@ export interface AppProbe extends AppStart {
   pages?: (string | PageSpec)[];
   /** Also name the controls that do nothing on a click, and what acts without being an a or a button. */
   clicks?: boolean;
-  /** How long the whole run may last, the app's start included: 150 s by default. */
+  /** How long the examples and the pages may take, once the app has started: 150 s by default. The test's own limit holds both. */
   totalMs?: number;
 }
 type FaceRecord = { env?: Record<string, string>; seed?: { post?: string; file?: string }[] };
@@ -193,7 +195,7 @@ const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCo
 
 /** The app, started on a throwaway store: where it answers, what it wrote in its own data/ since, and its end. */
 export async function startApp(app: AppStart): Promise<{ origin: string; strayed: () => string[]; unread: () => string[]; stop: () => Promise<void> }> {
-  const env = app.env ?? recordOf(app.root).env ?? {};
+  const env = app.env ?? recordOf(app.root).env ?? {}, startMs = app.startMs ?? 120_000;
   const stores = Object.keys(env).filter((k) => env[k]!.includes("{tmp}"));
   if (!app.stateless) {
     if (!stores.length) throw new Error("not started: nothing says where the app's store goes for a test (env, with {tmp})");
@@ -244,8 +246,8 @@ export async function startApp(app: AppStart): Promise<{ origin: string; strayed
     const origin = `http://127.0.0.1:${port}`;
     for (const t0 = Date.now(); ;) {
       if (failed || ended(child)) throw new Error(`the app did not start: ${failed?.message ?? log.trim()}`);
-      try { await (await fetch(origin, { signal: AbortSignal.timeout(5000) })).arrayBuffer(); break; } catch { /* not yet */ }
-      if (Date.now() - t0 > 30_000) throw new Error(`the app did not answer in 30 s: ${log.trim()}`);
+      try { await (await fetch(origin, { signal: AbortSignal.timeout(Math.min(15_000, startMs)) })).arrayBuffer(); break; } catch { /* not yet */ }
+      if (Date.now() - t0 > startMs) throw new Error(`the app did not answer in ${startMs / 1000} s: ${log.trim()}`);
       await new Promise((r) => setTimeout(r, 100));
     }
     const places = stores.map((k) => given[k]!.slice(given[k]!.indexOf(at)));
@@ -277,8 +279,8 @@ export function linesOf(row: PageRow, clicks = false): string[] {
 export async function probeApp(app: AppProbe): Promise<string[]> {
   const browser = findBrowser();
   if (!browser) throw new Error("no Chrome, Chromium or Edge on this machine (findBrowser() says so beforehand)");
-  const examples = app.examples ?? examplesOf(app.root), t0 = Date.now();
-  const { origin, strayed, unread: never, stop } = await startApp(app);
+  const examples = app.examples ?? examplesOf(app.root);
+  const { origin, strayed, unread: never, stop } = await startApp(app), t0 = Date.now();
   try {
     if (!app.stateless && never().length) throw new Error(`stopped before its examples: the app started without reading ${never().join(", ")} in process.env, so that store may be its owner's (read it when the app starts)`);
     await seed(origin, examples);
