@@ -201,6 +201,21 @@ export async function rekey(age: AgeLib, owner: string, old: VaultSecret, next: 
   return writes;
 }
 
+/**
+ * After a change of key, what SQLite may still hold of before: the former rows and the secret sealed by the former phrase,
+ * in the file's free pages and in the write-ahead log. The file is written again without them, and the log emptied.
+ * False when another program was reading the file: what is above may still be there.
+ */
+export async function sweep(all: (sql: string) => unknown): Promise<boolean> {
+  try {
+    await all("VACUUM");
+    const [log] = (await all("PRAGMA wal_checkpoint(TRUNCATE)")) as { busy: number }[];
+    return !log?.busy;
+  } catch {
+    return false;
+  }
+}
+
 /** A new secret: its key and its identity. */
 export const drawSecret = async (age: AgeLib): Promise<VaultSecret> => ({ key: randomBytes(32), identity: await age.generateHybridIdentity() });
 
@@ -285,6 +300,10 @@ export function createVault(options: VaultOptions): Vault {
     void quiet.then(() => lines.get(owner) === quiet && lines.delete(owner));
     return result;
   }
+
+  /** The file could not be swept after a change of key: asked again at the next opening. */
+  let unswept = false;
+  const swept = async () => void (unswept = !(await sweep((sql) => db.all(sql))));
 
   const stamp = () => new Date(now()).toISOString();
   const rowOf = (owner: string) => db.first<Row>("SELECT format, recipient, by_phrase, by_recovery, recovery FROM vault WHERE owner = ?", [owner]);
@@ -385,6 +404,7 @@ export function createVault(options: VaultOptions): Vault {
     const writes = await rekey(age, owner, old, next, await rows("vault_records"), await rows("vault_inbox"));
     const vault = [await age.identityToRecipient(next.identity), await sealByPhrase(next, phrase), await sealText(age, packSecret(next), { recipient: to }), to, stamp(), owner];
     await db.batch([{ sql: "UPDATE vault SET recipient = ?, by_phrase = ?, by_recovery = ?, recovery = ?, changed_at = ? WHERE owner = ?", params: vault }, ...writes]);
+    await swept();
     // The pages that have it open keep it open, with the new key.
     const o = opened.get(owner);
     old.key.fill(0);
@@ -489,7 +509,11 @@ export function createVault(options: VaultOptions): Vault {
     return c.json({ token, ...(await stateOf(owner, token)) }, 201);
   }));
   app.post(`${path}/open`, route(async (c, owner, body) => {
-    const token = await alone(owner, async () => admit(owner, await unlock(owner, text(body.phrase))));
+    const token = await alone(owner, async () => {
+      const secret = await unlock(owner, text(body.phrase));
+      if (unswept) await swept();
+      return admit(owner, secret);
+    });
     return c.json({ token, ...(await stateOf(owner, token)) });
   }));
   // For every page at once, and without asking which: closing is never refused.

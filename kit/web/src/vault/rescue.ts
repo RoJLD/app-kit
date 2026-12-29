@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 // @ts-ignore: an app's type check reads no .js of its packages; the kit's own (tsconfig.json) does.
 import { DUMP_FORMAT } from "../client/records.js";
-import { drawSecret, foldPhrase, openRecord, openText, packSecret, phraseProblem, readSecret, rekey, sealText, type SealedRow, type AgeLib, type VaultDoc, type VaultSecret } from "./index.ts";
+import { drawSecret, foldPhrase, openRecord, openText, packSecret, phraseProblem, readSecret, rekey, sealText, sweep, type SealedRow, type AgeLib, type VaultDoc, type VaultSecret } from "./index.ts";
 
 export interface Rescued {
   secret: VaultSecret;
@@ -57,8 +57,8 @@ export async function rescue(db: DatabaseSync, age: AgeLib, by: { phrase: string
   return { secret, lists, unreadable };
 }
 
-/** Seals the vault by a new phrase, everything in it to a new key: a former phrase then opens the old copies only. */
-export async function newPhrase(db: DatabaseSync, age: AgeLib, old: VaultSecret, phrase: string, owner = "local", workFactor?: number): Promise<void> {
+/** Seals the vault by a new phrase, everything in it to a new key: a former phrase then opens the old copies only. False when the file could not be swept (sweep). */
+export async function newPhrase(db: DatabaseSync, age: AgeLib, old: VaultSecret, phrase: string, owner = "local", workFactor?: number): Promise<boolean> {
   const weak = phraseProblem(phrase);
   if (weak) throw new Error(weak);
   const next = await drawSecret(age);
@@ -78,6 +78,7 @@ export async function newPhrase(db: DatabaseSync, age: AgeLib, old: VaultSecret,
     db.exec("ROLLBACK");
     throw error;
   }
+  return sweep((sql) => db.prepare(sql).all());
 }
 
 export interface RescueIo {
@@ -117,8 +118,9 @@ export async function main(argv: readonly string[], io: RescueIo): Promise<numbe
     if (verb === "phrase") {
       const next = await io.ask("New phrase: ");
       if (foldPhrase(await io.ask("The same again: ")) !== foldPhrase(next)) throw new Error("the two are not the same: nothing was changed");
-      await newPhrase(db, io.age, secret, next, owner, io.workFactor);
+      const swept = await newPhrase(db, io.age, secret, next, owner, io.workFactor);
       io.say("The new phrase opens the vault. Copies made before still open with the old one.");
+      if (!swept) io.say("Another program was reading the file: traces of the former key may still be in it. Stop the app and give a new phrase again.");
     }
     if (verb === "export") {
       // Never over a file that is there.

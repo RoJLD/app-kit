@@ -58,6 +58,8 @@ export interface ProbeRequest<P extends PageSpec = PageSpec> {
 export interface Hooks<P extends PageSpec = PageSpec> {
   install?: (page: P) => string[];
   read?: (page: P) => Record<string, string>;
+  /** The page's row as its typing pass starts, filled as it goes: what was found is kept when the run is cut short. */
+  started?: (row: PageRow) => void;
 }
 interface Unit { i: number; kind: string; tag: string; why: string[]; interactive: boolean; text: string; path: string }
 export interface Kind { kind: string; tag: string; why: string[]; interactive: boolean; count: number; sampled: number; dead: number; outcome: string; text: string; path: string }
@@ -290,6 +292,8 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
     }
     if (msg.method === "Page.downloadWillBegin" || msg.method === "Browser.downloadWillBegin") events.download++;
     if (msg.method === "Page.fileChooserOpened") events.chooser++;
+    // another document in the tab: what the last one had under way is over, and the browser may never say so
+    if (msg.method === "Page.frameNavigated" && msg.params.frame?.id === targetId) for (const q of sent) q.done = true;
     if (msg.method === "Network.requestWillBeSent" && msg.params.request.method !== "GET") sent.push({ id: msg.params.requestId, body: msg.params.request.postData || "", ok: false, done: false, unread: !!msg.params.request.hasPostData && !msg.params.request.postData });
     if (msg.method === "Network.responseReceived") for (const q of sent) if (q.id === msg.params.requestId) q.ok = msg.params.response.status < 400;
     if (msg.method === "Network.loadingFinished" || msg.method === "Network.loadingFailed") for (const q of sent) if (q.id === msg.params.requestId) q.done = true;
@@ -349,10 +353,13 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         const { wait, hover, click, follow } = step as { wait?: number; hover?: string; click?: string; follow?: string };
         if (wait) { await sleep(wait); continue; }
         const sel = hover || click || follow;
-        const pt = await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect();
+        // The first one shown (a screen that is hidden may hold one too), waited for: a busy machine draws late.
+        const find = () => ev(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(sel)})]; const e = ${follow ? "all[0]" : "all.find((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(x).visibility !== 'hidden'; })"}; if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect();
           const href = e.href || e.getAttribute('href') || ''; const to = href ? new URL(href, location.href) : null;
           return { x: r.left + r.width / 2, y: r.top + r.height / 2, href: to ? to.href : '', same: !!to && to.href.split('#')[0] === location.href.split('#')[0] }; })()`);
-        if (!pt) throw new Error(`${row.label}: step ${JSON.stringify(step)}: no element ${sel}`);
+        let pt = await find();
+        for (const t0 = Date.now(); !pt && Date.now() - t0 < 5000;) { await sleep(100); pt = await find(); }
+        if (!pt) throw new Error(`${row.label}: step ${JSON.stringify(step)}: no element ${sel}${follow ? "" : " shown"}`);
         if (follow) {
           if (!pt.href) throw new Error(`${row.label}: step ${JSON.stringify(step)}: ${sel} has no href`);
           await ev(`location.href = ${JSON.stringify(pt.href)}; true`);
@@ -429,7 +436,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };
-      row.typing = await typingPass({ ev, load, rest, where, click, sent, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs });
+      row.typing = await typingPass({ ev, load, rest, where, click, sent, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs, onStart: (found) => { row.typing = found; hooks.started?.(row); } });
       await s("Network.disable");
       if (opts.typing === "only") return row;
       if (row.typing.clicked) units = await load();
@@ -540,7 +547,9 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
   }
   // The whole run ends by total_ms (default 10 min): a browser that hangs or a machine too slow is an error that says
   // so, never a run that waits for ever nor a pass.
-  const totalMs = req.total_ms || 600000;
+  const totalMs = req.total_ms || 600000, end = Date.now() + totalMs;
+  // a page's typing pass stops before the run does, so that what it found is said
+  const inTime = () => ({ ...opts, typingMs: Math.max(1000, Math.min(opts.typingMs, end - Date.now() - Math.min(20_000, totalMs / 4))) });
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, ko) => { timer = setTimeout(() => ko(new Error(`the probe did not end in ${totalMs} ms (a slow machine or a hung browser): run one target alone`)), totalMs); });
   let cdp: Cdp;
@@ -548,6 +557,8 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
     try { cdp = await Promise.race([launch(req.browser, { width: opts.width, height: opts.height }), deadline]); }
     catch (e) { answer.error = said(e); return answer; }
     answer.browser = cdp.version;
+    let current: PageRow | null = null;
+    const following: Hooks<P> = { ...hooks, started: (row) => { current = row; hooks.started?.(row); } };
     const run = async () => {
       await cdp.send("Target.setDiscoverTargets", { discover: true });
       for (const t of req.targets || []) {
@@ -555,12 +566,18 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
         answer.targets.push(out);
         const { server, origin } = t.origin ? { server: null, origin: liveOrigin(t.origin) } : await serve(t.mounts || []);
         if (t.origin) await seed(origin, t.seed);
-        try { for (const p of t.pages || []) out.pages.push(await probePage(cdp, origin, p, opts, hooks, t.name)); }
+        try { for (const p of t.pages || []) { out.pages.push(await probePage(cdp, origin, p, inTime(), following, t.name)); current = null; } }
         finally { if (server) server.close(); }
       }
     };
     try { await Promise.race([run(), deadline]); answer.ok = true; }
-    catch (e) { answer.error = said(e); }
+    catch (e) {
+      answer.error = said(e);
+      // Copies: the page under way still runs until the browser is closed, and would write its own end over what is given.
+      answer.targets = structuredClone(answer.targets);
+      const cut = structuredClone(current as PageRow | null);
+      if (cut?.typing) { cut.typing.partial ??= `cut short after ${cut.typing.clicked} click(s)`; answer.targets.at(-1)!.pages.push(cut); }
+    }
     finally { await cdp.close(); }
   } finally { clearTimeout(timer); }
   return answer;

@@ -1,6 +1,6 @@
 // The vault (ADR-2026-12-25-kit-vault): sealed on the disk, opened by a phrase or the recovery key. The routes
 // and the age package are real, over SQLite; only age's scrypt cost is lowered. Every phrase and record is invented.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -9,7 +9,7 @@ import * as age from "age-encryption";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRecords } from "../src/client/records.js";
 import { createVault as pageVault, VaultError } from "../src/client/vault.js";
-import { sqliteDb } from "../src/store/sqlite-node.ts";
+import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 import { createVault, drawPhrase, foldPhrase, openRecord, openText, phraseProblem, readSecret, sealRecord, VAULT_MIGRATION, type VaultOptions } from "../src/vault/index.ts";
 import { main, newPhrase, rescue, terminalAsk } from "../src/vault/rescue.ts";
 import { WORDS_FR } from "../src/vault/words-fr.ts";
@@ -261,6 +261,57 @@ describe("the vault", () => {
     expect(back.unreadable).toEqual([]);
     expect(back.lists.entries).toHaveLength(22);
     expect((await s.get("/records", token)).body).toMatchObject({ unreadable: 0 });
+  });
+
+  it("leaves nothing of the former key in the file: an old copy reads nothing from what SQLite had not erased", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vault-"));
+    const file = join(dir, "app.db");
+    const raw = openSqlite(file);
+    const s = setup({}, raw);
+    const inFile = () => [file, `${file}-wal`].filter((f) => existsSync(f)).map((f) => readFileSync(f, "latin1")).join("");
+    /** Every sealed text there is now, by a piece of it that no page's edge cuts. */
+    const sealed = () => {
+      const texts = [...raw.prepare("SELECT sealed AS t FROM vault_records UNION ALL SELECT sealed FROM vault_inbox UNION ALL SELECT by_phrase FROM vault UNION ALL SELECT by_recovery FROM vault").all()] as { t: string }[];
+      return texts.map(({ t }) => t.slice(-60, -20));
+    };
+    try {
+      const { token } = (await s.post("/create", { phrase: PHRASE })).body;
+      const written: string[] = [];
+      for (let i = 0; i < 40; i += 1) await s.put(token, "entries", { id: `e${i}`, text: `first ${i} `.repeat(20) });
+      written.push(...sealed());
+      // Rewritten and removed: their former rows are in the free pages.
+      for (let i = 0; i < 40; i += 2) await s.put(token, "entries", { id: `e${i}`, text: "second" });
+      for (let i = 1; i < 40; i += 4) await s.post("/records", { list: "entries", record: `e${i}`, doc: null }, token);
+      await s.vault.add("facts", { id: "f1", text: "closed" });
+      written.push(...sealed());
+      const left = () => written.filter((t) => inFile().includes(t)).length;
+      expect(left()).toBeGreaterThan(20);
+      expect((await s.post("/phrase", { phrase: PHRASE, next: NEXT }, token)).status).toBe(200);
+      expect(left()).toBe(0);
+      expect((await s.get("/records", token)).body).toMatchObject({ unreadable: 0 });
+
+      // Another program reads the file during the change: it is made, and the file swept at the next opening.
+      written.splice(0, written.length, ...sealed());
+      raw.exec("PRAGMA busy_timeout = 50");
+      const reader = openSqlite(file);
+      reader.exec("BEGIN; SELECT count(*) FROM vault_records;");
+      expect((await s.post("/phrase", { phrase: NEXT, next: PHRASE }, token)).status).toBe(200);
+      expect(left()).toBeGreaterThan(0);
+      reader.exec("COMMIT");
+      reader.close();
+      expect((await s.post("/open", { phrase: PHRASE })).status).toBe(200);
+      expect(left()).toBe(0);
+
+      // The rescue command does the same.
+      written.splice(0, written.length, ...sealed());
+      const { secret } = await rescue(raw, age, { phrase: PHRASE });
+      expect(await newPhrase(raw, age, secret, NEXT, "local", 2)).toBe(true);
+      expect(left()).toBe(0);
+    } finally {
+      s.vault.close();
+      raw.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("loses nothing written, sent or opened while the phrase changes", async () => {
