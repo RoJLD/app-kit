@@ -20,8 +20,8 @@
 
 /** What the page sent, and whether it was accepted. unread: it had a body that the browser does not give (a file). */
 export interface Sent { body: string; ok: boolean; unread?: boolean }
-/** A field filled: its name (near and nth tell apart those that share it), what the page had drawn and what was typed. */
-export interface Filled { name: string; near?: string; nth?: number; type: string; was: string | boolean; v: string | boolean }
+/** A field filled: its name (the rest tells apart those that share it), what the page had drawn and what was typed. */
+export interface Filled { name: string; near?: string; nth?: number; rank?: number; of?: number; type: string; was: string | boolean; v: string | boolean }
 export interface Typing {
   fields: number;
   clicked: number;
@@ -69,9 +69,11 @@ const REACH = (scope?: string) => `
   const around = (e) => { const out = []; for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) {
     if (x.getAttribute('id')) { out.push('#' + x.getAttribute('id')); break; }
     for (const n of x.getAttributeNames()) if (n === 'data-id' || n === 'data-key' || (x.localName === 'form' && n.startsWith('data-'))) out.push(n + '=' + x.getAttribute(n)); } return out.join(' '); };
-  const alike = (name, near) => { try { return [...root.querySelectorAll(name)].filter((x) => around(x) === near); } catch { return []; } };
-  const at = (t) => alike(t.name, t.near)[t.nth] || null;
-  const whereIs = (e) => { const name = nameOf(e), near = around(e); return { name, near, nth: Math.max(0, alike(name, near).indexOf(e)) }; };
+  const named = (name) => { try { return [...root.querySelectorAll(name)]; } catch { return []; } };
+  const alike = (name, near) => named(name).filter((x) => name[0] === '#' || around(x) === near);
+  // What is around it changed with the drawing (a form that says it is busy): its order among all, when there are as many.
+  const at = (t) => { const near = alike(t.name, t.near); if (near.length) return near[t.nth] || null; const all = named(t.name); return all.length === t.of ? all[t.rank] : null; };
+  const whereIs = (e) => { const name = nameOf(e), near = around(e), all = named(name); return { name, near, nth: Math.max(0, alike(name, near).indexOf(e)), rank: all.indexOf(e), of: all.length }; };
   // One button of each action: the page's own word for it (data-a, data-action, data-act), else its id, name or text.
   const actionOf = (e) => { const d = e.dataset; const w = d.a || d.action || d.act || e.id || e.name || words(e).replace(/\\d+/g, '#'); return e.tagName.toLowerCase() + ' ' + w; };`;
 
