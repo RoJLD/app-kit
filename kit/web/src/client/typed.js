@@ -11,9 +11,9 @@
 //
 //   typed.clear();                                       another record, another screen: nothing goes from one to the other
 //
-// Kept: a field someone changed (its input event; a script that fills one for them sends it too), even back to what it held. One that nobody touched takes the
-// page's new value, whether the page wrote it in its HTML or set it by script. A field that is not drawn for a
-// while finds its text again when it comes back, until clear().
+// Kept: a field someone changed (its input event; a script that fills one for them sends it too), even back to what it
+// held. One that nobody touched takes the page's new value, whether the page wrote it in its HTML or set it by script. A
+// field that is not drawn for a while finds its text again when it comes back, until clear().
 //
 // A field is found again by its id, its data-key, or its name with what is around it: a form, or a row with a data-key or
 // a data-id, or an element with an id inside what is drawn. A field that has none of these, and two that
