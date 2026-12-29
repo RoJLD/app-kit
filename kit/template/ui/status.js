@@ -210,6 +210,11 @@
     dot.setAttribute("aria-hidden", "true");
     el.textContent = "";
     el.appendChild(dot);
+    // The devkit moves the chip from corner to corner (kit 0.83.0): it takes the focus so that a keyboard can too.
+    if (!o.el && root.hubKit && typeof root.hubKit.floats === "function") {
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("aria-keyshortcuts", "Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight");
+    }
     if (!o.el) doc.body.appendChild(el);
     var keep = null;
 

@@ -22,6 +22,21 @@
 :where(.mute) { color: var(--ui-mute); }
 :where(mark) { background: color-mix(in srgb, var(--ui-accent) 24%, transparent); color: inherit; border-radius: 2px; }
 
+/* ---- Room for the floating pieces (kit 0.83.0, ADR-2026-12-26-kit-floating-room): the page ends clear of the status
+   chip and of the devkit's bar, both fixed at its bottom, so its last line and a control reached with Tab are never
+   under them. On html, since an app often sets its body's padding. --ui-float-room is the room (the bar's 44 px and
+   its two margins), none while neither piece shows: an app whose page does not scroll sets it to 0px on :root
+   and keeps the space in the box that scrolls. A piece moved to the top (data-float-chip and
+   data-float-bar, written by the devkit) takes its room there, --ui-float-room-top, and leaves the bottom's; the
+   chip's is kept before it is mounted, so that the page does not jump. */
+:where(html:has(.ui-status):not([data-float-chip^="t"]), html:has(.hk-bar:not([hidden])):not([data-float-bar^="t"])) { --ui-float-room: calc(44px + 2 * var(--ui-space-4)); }
+:where(html[data-float-chip^="t"], html[data-float-bar^="t"]:has(.hk-bar:not([hidden]))) { --ui-float-room-top: calc(44px + 2 * var(--ui-space-4)); }
+:where(html) {
+  padding-block: var(--ui-float-room-top, 0px) var(--ui-float-room, 0px);
+  scroll-padding-block: var(--ui-float-room-top, 0px) var(--ui-float-room, 0px);
+}
+@media print { :where(html) { padding-block: 0; } }
+
 /* ---- Layout: a band is a full-width section, wrap centres its content. */
 :where(.band) { padding: var(--ui-space-5) 0; border-bottom: 1px solid var(--ui-line); }
 :where(.wrap) { max-width: var(--ui-wrap); margin: 0 auto; padding: 0 var(--ui-space-4); }
