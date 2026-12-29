@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findBrowser, linesOf, probeApp, removeStaleStores, startApp, withoutComments } from "../src/testing/pages.ts";
+import { lostBetween } from "../src/testing/slow.ts";
 
 const PAGE = (keep: boolean) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Garden</title></head><body><main></main><script>
 const main = document.querySelector("main");
@@ -190,6 +191,64 @@ ${SERVER(true)}`);
     if (existsSync(dirname(store))) { utimesSync(dirname(store), 0, 0); removeStaleStores(); } // Windows ends the app with its test, before it can clean: a later run does
     expect([alive(pid), existsSync(store)]).toEqual([false, false]);
   }, 20_000);
+});
+
+// A record of two fields and a list, kept by a server that answers each change with the whole of it.
+const RECORD = `import { createServer } from "node:http"; import { readFileSync, writeFileSync } from "node:fs";
+const store: string = process.env.GARDEN_DB!, read = () => JSON.parse(readFileSync(store, "utf8")), write = (v: unknown) => writeFileSync(store, JSON.stringify(v));
+write({ name: "Fern", pot: "4", list: [] });
+createServer((q, s) => {
+  if (q.method === "POST") { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { const { add, ...rest } = JSON.parse(b), v = { ...read(), ...rest }; if (add) v.list.push(add); write(v); s.end(JSON.stringify(v)); }); return; }
+  if (q.url === "/record") { s.end(JSON.stringify(read())); return; }
+  s.writeHead(200, { "content-type": "text/html" }); s.end("PAGE");
+}).listen(Number(process.argv.at(-1)), "127.0.0.1");`;
+const FIELDS = `const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><input id="pot" type="number" aria-label="pot" value="' + v.pot + '"><button id="water">Water</button>'; };`;
+const slowly = (script: string, more: object = {}) => {
+  const root = garden();
+  const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>const main = document.querySelector("main"); let v;
+const post = async (b) => (await fetch("/record", { method: "POST", body: JSON.stringify(b) })).json();
+${script}
+fetch("/record").then((r) => r.json()).then((x) => { v = x; draw(); });</script></html>`;
+  writeFileSync(join(root, "src", "node", "server.ts"), RECORD.replace('"PAGE"', () => JSON.stringify(page)));
+  return probeApp({ root, env: ENV, slow: true, ...more });
+};
+// Each field saved as it is left, one after the other: what is sent is worked out from the last answer.
+const QUEUE = `${FIELDS} let turn = Promise.resolve(); const save = (change) => { turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); }); };
+main.onchange = (e) => save({ [e.target.id]: e.target.value }); main.onclick = (e) => { if (e.target.id === "water") save({ watered: 1 }); };`;
+
+describe("its pages tried on a slow server", () => {
+  live("names what a change made before the last answer takes back, and nothing once the changes wait for each other", async () => {
+    // the whole record sent again, as the last answer gave it
+    const [stale, queued] = await Promise.all([slowly(`${FIELDS} main.onchange = async (e) => { v = await post({ ...v, [e.target.id]: e.target.value }); draw(); };
+main.onclick = async (e) => { if (e.target.id === "water") { v = await post({ ...v, watered: 1 }); draw(); } };`), slowly(QUEUE)]);
+    expect(stale.filter((l) => /^\/: on a slow server, what is typed in #(name|pot|name, #pot) just (before|after) a click on "Water" is not saved$/.test(l))).toEqual(stale);
+    expect(stale.length).toBeGreaterThan(0);
+    expect(queued).toEqual([]);
+  }, 300_000);
+
+  live("names a form's text taken away by the answer to what was sent before it, and not a form cleared as it is sent", async () => {
+    const [cleared, kept] = await Promise.all([slowly(`const draw = () => { main.innerHTML = '<input id="add" aria-label="add"><button id="go">Add</button><ul>' + v.list.map((x) => "<li>" + x + "</li>").join("") + "</ul>"; };
+main.onclick = async (e) => { if (e.target.id === "go") { v = await post({ add: document.getElementById("add").value }); draw(); } };`),
+    slowly(`main.innerHTML = '<input id="add" aria-label="add"><button id="go">Add</button><ul></ul>'; const draw = () => { main.querySelector("ul").innerHTML = v.list.map((x) => "<li>" + x + "</li>").join(""); };
+main.onclick = async (e) => { if (e.target.id === "go") { const f = document.getElementById("add"), add = f.value; f.value = ""; if (add) v = await post({ add }); draw(); } };`)]);
+    expect(cleared).toEqual(['/: on a slow server, what is typed in #add just after a click on "Add" goes from the page']);
+    expect(kept).toEqual([]);
+  }, 300_000);
+
+  live("closes the page at once when asked to: the changes still waiting are lost, unless the page asks first", async () => {
+    const guard = "let busy = 0; window.addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });";
+    const [silent, asks] = await Promise.all([slowly(QUEUE, { leaves: true }), slowly(`${guard} ${QUEUE.replace("turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); });", "busy++; turn = turn.then(async () => { v = await post({ ...v, ...change }); busy--; draw(); });")}`, { leaves: true })]);
+    expect(silent).toEqual(["/: on a slow server, what is typed in #pot is not saved when the page is closed at once"]);
+    expect(asks).toEqual([]);
+  }, 300_000);
+
+  it("holds a loss for sure only when both hurried runs lose what both calm ones keep", () => {
+    const run = (stored: boolean, shown = false) => new Map([["a", { name: "#a", stored, shown }]]);
+    expect(lostBetween([run(false), run(false)], [run(true), run(true)])).toEqual({ stored: ["#a"], shown: [] });
+    expect(lostBetween([run(false), run(false)], [run(false, true), run(false, true)])).toEqual({ stored: [], shown: ["#a"] });
+    for (const [hurried, calm] of [[[run(false), run(true)], [run(true)]], [[run(false)], [run(true), run(false)]], [[run(false)], []], [[run(false)], [new Map()]], [[run(false, true)], [run(false, true)]]] as const)
+      expect(lostBetween(hurried, calm)).toEqual({ stored: [], shown: [] });
+  });
 });
 
 describe("its pages tried", () => {

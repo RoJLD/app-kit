@@ -52,6 +52,13 @@ export interface AppProbe extends AppStart {
   pages?: (string | PageSpec)[];
   /** Also name the controls that do nothing on a click, and what acts without being an a or a button. */
   clicks?: boolean;
+  /** In place of that: the same gestures in a hurry on a slow server, then calmly, the page loaded again each time, and
+   * what only the calm ones leave saved is said (./slow.ts). true: the server takes half a second over a change; or how
+   * many milliseconds. It takes ten seconds or more a button: give it a test of its own. */
+  slow?: boolean | number;
+  /** With slow: also the page closed as soon as its fields are filled. What it had still to send is lost, unless the app
+   * keeps it on the device. */
+  leaves?: boolean;
   /** How long the examples and the pages may take, once the app has started: 150 s by default. The test's own limit holds both. */
   totalMs?: number;
 }
@@ -161,7 +168,7 @@ function written(path: string, apart: readonly string[]): boolean {
 // Read by the app's process before its own code: the test's end of its input closes when the test is gone, however it
 // went (a runner that kills its worker says nothing), and the app then ends with what it started and its folder.
 // It also notes which of the stores' names the app reads in process.env itself (a copy of the whole of it says nothing).
-const tether = (tmp: string, stores: readonly string[]) => `data:text/javascript,${encodeURIComponent(`import { appendFileSync, rmSync } from "node:fs"; import { syncBuiltinESMExports } from "node:module"; import { isMainThread } from "node:worker_threads";
+const tether = (tmp: string, stores: readonly string[]) => `data:text/javascript,${encodeURIComponent(`import { appendFileSync, rmSync } from "node:fs"; import { Server } from "node:http"; import { syncBuiltinESMExports } from "node:module"; import { isMainThread } from "node:worker_threads";
 const over = () => { try { rmSync(${JSON.stringify(tmp)}, { recursive: true, force: true }); } catch {} if (process.platform !== "win32") { try { process.kill(-process.pid, "SIGKILL"); } catch {} } process.exit(1); };
 // this process alone: what it starts (a worker, a fork) has another input, and inherits these arguments
 const i = process.execArgv.findIndex((a) => a.startsWith("data:text/javascript,") && a.includes("isMainThread")); if (i > 0) process.execArgv.splice(i - 1, 2);
@@ -174,6 +181,14 @@ if (isMainThread) {
     get: (t, k) => { if (k === keys[next]) { next++; return Reflect.get(t, k); } keys = []; if (left.delete(k)) appendFileSync(${JSON.stringify(join(tmp, "home", "read"))}, k + "\\n"); return Reflect.get(t, k); },
   });
   syncBuiltinESMExports();
+  // its changes held back as long as the probe says (slow), a third of it for every other one
+  const emit = Server.prototype.emit; let ms = 0, n = 0;
+  Server.prototype.emit = function (event, q, s, ...more) {
+    if (event !== "request") return emit.call(this, event, q, s, ...more);
+    if (q.url.startsWith("/__hub-slow?")) { ms = Number(q.url.split("?")[1]); n = 0; s.end(); return true; }
+    if (!ms || q.method === "GET" || q.method === "HEAD") return emit.call(this, event, q, s, ...more);
+    setTimeout(() => emit.call(this, event, q, s, ...more), n++ % 2 ? ms / 3 : ms); return true;
+  };
   process.stdin.once("end", over).once("error", over).resume(); process.stdin.unref?.(); }`)}`;
 
 /** The app and what it started, ended for good. */
@@ -193,7 +208,14 @@ const freePort = () => new Promise<number>((ok, ko) => {
 
 const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
-interface Started { origin: string; strayed: () => string[]; unread: () => string[]; stop: () => Promise<void> }
+interface Started {
+  origin: string;
+  strayed: () => string[];
+  unread: () => string[];
+  /** From now on, its server takes this long over each change (a third of it over every other one); 0: it answers at once. */
+  slow: (ms: number) => Promise<void>;
+  stop: () => Promise<void>;
+}
 
 /** The app, started on a throwaway store: where it answers, what it wrote in its own data/ since, and its end. */
 export async function startApp(app: AppStart): Promise<Started> {
@@ -263,7 +285,8 @@ async function startOnce(app: AppStart): Promise<Started> {
     if (!app.stateless && !places.some((p) => written(p, ["home", "brain", "hub"]))) throw new Error(`stopped before any click: the app wrote nothing where ${stores.join(", ")} sent it, so it may be on its owner's store`);
     const wrote = strayed();
     if (wrote.length) throw new Error(`stopped before any click: ${wrote.slice(0, 3).join(", ")} was written while the app started, so a store of its owner may be open`);
-    return { origin, strayed, unread: () => { const read = existsSync(join(tmp, "home", "read")) ? readFileSync(join(tmp, "home", "read"), "utf8").split("\n") : []; return stores.filter((k) => !read.includes(k)); }, stop };
+    const slow = async (ms: number) => { await (await fetch(`${origin}/__hub-slow?${ms}`)).arrayBuffer(); };
+    return { origin, strayed, slow, unread: () => { const read = existsSync(join(tmp, "home", "read")) ? readFileSync(join(tmp, "home", "read"), "utf8").split("\n") : []; return stores.filter((k) => !read.includes(k)); }, stop };
   } catch (e) {
     await stop();
     throw e;
@@ -272,13 +295,20 @@ async function startOnce(app: AppStart): Promise<Started> {
 
 /** A page's row as lines: what stopped it, what a click emptied, and what does nothing when asked. */
 export function linesOf(row: PageRow, clicks = false): string[] {
-  const at = row.label, t = row.typing;
+  const at = row.label, t = row.typing, slow = row.slow;
   if (row.error) return [`${at}: not tried: ${row.error}`];
   return [
     ...(t?.lost ?? []).map((l) => `${at}: a click on "${l.button}" empties what was typed in ${l.fields.join(", ")}${l.unanswered ? ", and the app had not answered what it was sent yet" : ""}`),
     ...(t && !t.clicked && t.untried?.length ? [`${at}: nothing was tried: once its fields are filled, ${t.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked, or no field holds what was typed (narrow its scope, or leave this page out)`] : []),
     ...(t?.by_typing?.length ? [`${at}: changing another field empties ${t.by_typing.join(", ")}`] : []),
     ...(t?.partial ? [`${at}: ${t.partial}`] : []),
+    ...(slow?.lost ?? []).map((l) => {
+      const what = l.fields.join(", "), gone = l.shown ? "goes from the page" : "is not saved";
+      if (l.order === "leaves") return `${at}: on a slow server, what is typed in ${what} ${gone} when the page is closed at once`;
+      return `${at}: on a slow server, what is typed in ${what} just ${l.order} a click on "${l.button}" ${gone}`;
+    }),
+    ...(slow && !slow.clicked && slow.untried?.length ? [`${at}: nothing was tried on a slow server: once its fields are filled, ${slow.untried.map((b) => `"${b}"`).join(", ")} cannot be clicked`] : []),
+    ...(slow?.partial ? [`${at}: ${slow.partial}`] : []),
     ...(clicks && row.partial ? [`${at}: ${row.partial}`] : []),
     ...(clicks ? row.dead.map((k) => `${at}: a click on ${k.kind} does nothing (${k.path})`) : []),
     ...(clicks ? row.bare.map((k) => `${at}: ${k.kind} acts and is no link or button (${k.path})`) : []),
@@ -290,15 +320,15 @@ export async function probeApp(app: AppProbe): Promise<string[]> {
   const browser = findBrowser();
   if (!browser) throw new Error("no Chrome, Chromium or Edge on this machine (findBrowser() says so beforehand)");
   const examples = app.examples ?? examplesOf(app.root);
-  const { origin, strayed, unread: never, stop } = await startApp(app), t0 = Date.now();
+  const { origin, strayed, slow, unread: never, stop } = await startApp(app), t0 = Date.now();
   try {
     if (!app.stateless && never().length) throw new Error(`stopped before its examples: the app started without reading ${never().join(", ")} in process.env, so that store may be its owner's (read it when the app starts)`);
     await seed(origin, examples);
     const wrote = strayed();
     if (wrote.length) throw new Error(`stopped before any click: ${wrote.slice(0, 3).join(", ")} was written by the app's examples, so a store of its owner is open`);
     const totalMs = Math.max(10_000, (app.totalMs ?? 150_000) - (Date.now() - t0));
-    const answer = await probe({ browser, typing: app.clicks ? true : "only", settle_ms: 200, click_ms: 250, typing_budget_ms: totalMs, total_ms: totalMs,
-      targets: [{ name: "app", origin, pages: app.pages ?? ["/"] }] });
+    const answer = await probe({ browser, typing: app.clicks ? true : "only", settle_ms: 200, click_ms: 250, slow_ms: app.slow === true ? 500 : app.slow || 0, leaves: !!app.leaves, typing_budget_ms: totalMs, total_ms: totalMs,
+      targets: [{ name: "app", origin, pages: app.pages ?? ["/"] }] }, { slow });
     const lines = answer.targets.flatMap((t) => t.pages.flatMap((row) => linesOf(row, app.clicks)));
     const after = strayed();
     if (after.length) lines.push(`a click wrote in the app's own data: ${after.slice(0, 3).join(", ")}`);

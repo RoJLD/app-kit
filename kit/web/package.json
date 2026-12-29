@@ -60,6 +60,7 @@
     "./client/files": "./src/client/files.js",
     "./client/files-setting": "./src/client/files-setting.js",
     "./client/typed": "./src/client/typed.js",
+    "./client/saves": "./src/client/saves.js",
     "./client/pictures": "./src/client/pictures.js",
     "./push": "./src/push/index.ts",
     "./push/node": "./src/push/node.ts",
