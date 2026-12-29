@@ -97,7 +97,9 @@
   background: var(--ui-primary, var(--ui-accent)); color: var(--ui-on-primary, var(--ui-on-accent));
   border-color: var(--ui-primary-line, var(--ui-primary, var(--ui-accent)));
 }
-:where(.btn:disabled, button:disabled) { opacity: 0.5; cursor: not-allowed; }
+:where(.btn:active, button:active) { background: color-mix(in oklab, var(--ui-ink) 12%, var(--ui-panel)); }
+:where(.btn.primary:active) { background: color-mix(in oklab, var(--ui-ink) 18%, var(--ui-primary, var(--ui-accent))); }
+:where(.btn:disabled, button:disabled, input:disabled, select:disabled, textarea:disabled) { opacity: 0.5; cursor: not-allowed; }
 
 /* ---- Feedback on every action (hubui.act / hubui.busy): a busy button keeps its size
    and its label (no layout shift, no contrast lost) and runs a bar of its own ink along its bottom edge, still at
@@ -173,6 +175,7 @@
   border: 1px solid var(--ui-rule); border-radius: var(--ui-radius);
   background: var(--ui-panel); color: var(--ui-ink); font: inherit;
 }
+:where(input, textarea)::placeholder { color: var(--ui-mute); opacity: 1; }
 :where(textarea) { padding: var(--ui-space-2) var(--ui-space-3); }
 :where(input[type="checkbox"], input[type="radio"]) { min-height: auto; accent-color: var(--ui-accent); }
 :where([aria-invalid="true"]) { border-color: var(--ui-critical); }
