@@ -1067,7 +1067,8 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
           // From here on nothing is waited for: a later write of this record starts only once this one is over, and a
           // sign-out that waited for the same flush would then go before it. The copy is changed in the order asked.
           if (answer?.status === "refused") {
-            void putBack();
+            // (what was there before may be refused too, or gone since: the server says, when it can)
+            void putBack().then(() => reads.get(path)).catch(() => undefined);
             throw new RecordRefused(String(answer.why ?? "le serveur a refusé cet enregistrement"));
           }
           if (answer) {

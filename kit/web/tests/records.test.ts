@@ -796,6 +796,20 @@ describe("the app's server", () => {
     }
   });
 
+  it("asks the server again after a refusal: what the write had covered may be refused too", async () => {
+    const a = signedInPage();
+    await a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id: "x", n: 0 }] } } }, await a.store.session());
+    const place = serverPlace("garden", { ...a, window: fakeWindow() });
+    a.net.up = false;
+    await place.write({ list: "t", id: "x", doc: { id: "x", n: 1 } });
+    a.net.up = true;
+    a.net.refuse = true;
+    await expect(place.write({ list: "t", id: "x", doc: { id: "x", n: 2 } })).rejects.toMatchObject({ name: "RecordRefused" });
+    await settle();
+    // (this server has no record)
+    expect((await a.store.get("/api/records"))?.data).toEqual({ lists: { t: [] } });
+  });
+
   it("does not put a write in the next person's copy when its answer comes after they signed in", async () => {
     const a = signedInPage();
     const keepFor = async (id: string) => a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id }] } } }, await a.store.session());
