@@ -92,7 +92,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/records` | their server side (0.36.1): `RECORDS_MIGRATION`, `recordsRoutes({ db, lists, ownerOf, check })` (`GET` and `POST /api/records`). No Node import (Workers) |
 | `@hub/web-kit/files`, `/files/node`, `/files/immich` | the files of the records (0.43.0, ADR-2026-12-25-kit-files, below): `FILES_MIGRATION`, `filesRoutes({ db, places, defaults, general, immich, ownerOf, mayChoose })`; `folderPlace(dir)`, `commonFiles({ app })`; `immichPlace()` |
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
-| `@hub/web-kit/client/pictures` | a photo made small before it leaves the device (0.53.4), served under `/kit/pictures.js`: `smallPicture(file, { side, quality, most })` answers a JPEG file for `files.add`, 1600 pixels at most, upright, without the photo's position (its name is kept); `PictureError` (`unread`, `heavy`, `failed`), `fitted` |
+| `@hub/web-kit/client/pictures` | a photo made small before it leaves the device (0.55.1), served under `/kit/pictures.js`: `smallPicture(file, { side, quality, most })` answers a JPEG file for `files.add`, 1600 pixels at most, upright, without the photo's position (its name is kept); `PictureError` (`unread`, `heavy`, `failed`), `fitted` |
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
 | `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
@@ -296,6 +296,8 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   chip (`hubui.status.mount({ outbox: server.outbox })`), which says how many wait and whether one was refused.
 - **Records are frozen**: write a copy. 256 KiB each, ids of letters, digits and `_ . ~ -`: the artifact database's limits,
   held everywhere so that a page never finds them out by moving.
+- **What the server took is on the device at once** (0.55.0): each write goes in the kept copy too (`reads.change`), so a server
+  that stops before the next read does not bring the record of before back on the screen, nor over the new one.
 - **The last write that arrives wins, whole record.** Two people who change the same one at once: one is lost, and a write
   made offline can cover a newer one. Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
@@ -345,6 +347,8 @@ routes.route("/", filesRoutes({ db,
   `files.add(await smallPicture(file))`. A few hundred kilobytes in place of several megabytes, and the position where it was
   taken stays on the device. `most` is for a place with a limit of its own, in bytes. Not for a scan that must stay sharp, nor
   for a photo to print. A HEIC opens where the browser knows it (Safari); elsewhere `PictureError` says so in the person's words.
+- **A page drawn before the files have an address** (`files.url` gives "" until `ready`) is drawn again by itself (0.55.0), when
+  `createFiles` is given the `records` or `files.follow` is called: their listeners are told once more (`records.redraw()`).
 - 32 MiB a file, sent whole, and online only: the outbox does not hold files. `add` throws a `FilesError` whose message is
   for the person. A place that is away refuses the file, never puts it elsewhere.
 - Only images, sounds, videos, PDF and plain text are shown; anything else is a download, so that no file acts as the app.
