@@ -349,10 +349,13 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         const { wait, hover, click, follow } = step as { wait?: number; hover?: string; click?: string; follow?: string };
         if (wait) { await sleep(wait); continue; }
         const sel = hover || click || follow;
-        const pt = await ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect();
+        // The first one shown (a screen that is hidden may hold one too), waited for: a busy machine draws late.
+        const find = () => ev(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(sel)})]; const e = ${follow ? "all[0]" : "all.find((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(x).visibility !== 'hidden'; })"}; if (!e) return null; e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect();
           const href = e.href || e.getAttribute('href') || ''; const to = href ? new URL(href, location.href) : null;
           return { x: r.left + r.width / 2, y: r.top + r.height / 2, href: to ? to.href : '', same: !!to && to.href.split('#')[0] === location.href.split('#')[0] }; })()`);
-        if (!pt) throw new Error(`${row.label}: step ${JSON.stringify(step)}: no element ${sel}`);
+        let pt = await find();
+        for (const t0 = Date.now(); !pt && Date.now() - t0 < 5000;) { await sleep(100); pt = await find(); }
+        if (!pt) throw new Error(`${row.label}: step ${JSON.stringify(step)}: no element ${sel}${follow ? "" : " shown"}`);
         if (follow) {
           if (!pt.href) throw new Error(`${row.label}: step ${JSON.stringify(step)}: ${sel} has no href`);
           await ev(`location.href = ${JSON.stringify(pt.href)}; true`);
@@ -425,7 +428,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await s("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await s("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await sleep(opts.clickMs);
-        for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 3000;) await sleep(50);
+        for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 10_000;) await sleep(50);
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };

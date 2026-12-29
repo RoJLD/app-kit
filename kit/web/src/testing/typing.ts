@@ -14,9 +14,15 @@
 //
 // A click that loads the same page again (a reload, a form sent the browser's own way, another ?query) is read on the new document.
 //
+// A field found emptied is read again until the page has nothing left to send: a form cleared at once and sent after, or a
+// slow server, is not a loss. Still unanswered after ANSWER_MS, it is said as such (unanswered).
+//
+// Each load fills other values than the one before: a page that saves as one types would else hold them already.
+//
 // Changing a field may draw the page again too (a filter): the fields that emptied are by_typing, then filled again.
 //
-//   row.typing { fields, clicked, lost: [{ button, path, fields: [name] }], by_typing?: [name], skipped: [button], partial? }
+//   row.typing { fields, clicked, lost: [{ button, path, fields: [name] }], by_typing?: [name], skipped: [button],
+//     untried?: [button], partial? }     untried: gone, covered, or no field left to lose once the fields were filled
 
 /** What the page sent, and whether it was accepted. unread: it had a body that the browser does not give (a file). */
 export interface Sent { body: string; ok: boolean; unread?: boolean }
@@ -25,9 +31,10 @@ export interface Filled { name: string; near?: string; nth?: number; type: strin
 export interface Typing {
   fields: number;
   clicked: number;
-  lost: { button: string; path: string; fields: string[] }[];
+  lost: { button: string; path: string; fields: string[]; unanswered?: true }[];
   by_typing?: string[];
   skipped: string[];
+  untried?: string[];
   partial?: string;
 }
 interface Pass {
@@ -38,11 +45,19 @@ interface Pass {
   /** After a click: "same" document, "again" (this page loaded anew, ready), "left" (another page), "asked" (left after a beforeunload question). */
   where: () => Promise<"same" | "again" | "left" | "asked">;
   click: () => Promise<boolean>;
-  sent: Sent[];
+  sent: (Sent & { done?: boolean })[];
   scope: string | undefined;
   resets: readonly string[] | undefined;
   budgetMs: number;
+  /** How long a page may take to send what it cleared: ANSWER_MS by default. */
+  answerMs?: number;
 }
+
+/** How long a server may take to answer before a field emptied by a click is told as such: a busy Windows machine takes seconds. */
+export const ANSWER_MS = 20_000;
+/** Nothing sent, nothing waited for during this long: the page has said all it had to. */
+const SILENT_MS = 600;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The buttons that give up what is typed, by their first word (the apps' French, and English). */
 export const GIVES_UP = "^(annuler|effacer|vider|réinitialiser|supprimer|cancel|clear|reset|delete|discard)(?![a-zà-ÿ])";
@@ -88,10 +103,11 @@ export function reachable(scope?: string, resets: readonly string[] = []): strin
 })()`;
 }
 
-/** In the page: every field in reach filled as someone would (its input and change events sent). */
-export function fillAll(scope?: string): string {
+/** In the page: every field in reach filled as someone would (its input and change events sent), with other values at each round. */
+export function fillAll(scope?: string, round = 0): string {
   return `(async () => {${REACH(scope)}
-  const FIXED = { date: '2001-02-03', time: '03:07', month: '2001-02', week: '2001-W05', 'datetime-local': '2001-02-03T03:07', color: '#123457' };
+  const round = ${round}, two = (k) => String(k).padStart(2, '0'), day = two(3 + round % 25), minute = two((7 + round) % 60);
+  const FIXED = { date: '2001-02-' + day, time: '03:' + minute, month: '2001-' + two(2 + round % 11), week: '2001-W' + two(5 + round % 45), 'datetime-local': '2001-02-' + day + 'T03:' + minute, color: '#1234' + two((57 + round) % 100) };
   const set = (e, key, v) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), key).set.call(e, v);
   let n = 0;
   const typed = window.__hubTyped = [];
@@ -106,11 +122,11 @@ export function fillAll(scope?: string): string {
     else if (e.type === 'number') {
       // a number of the field's own range that no other field holds, as far as the range allows
       const step = Number(e.step) || 1, min = e.min === '' ? 0 : Number(e.min), max = e.max === '' ? Infinity : Number(e.max);
-      let v = min + step * (30 + n); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v = v - step >= min ? v - step : v + step <= max ? v + step : v;
+      let v = min + step * (30 + n + round); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v = v - step >= min ? v - step : v + step <= max ? v + step : v;
       v = Number(v.toFixed(9)); // 4.3 and not 4.300000000000001, which an app rightly gives back as 4.3
       set(e, 'value', String(v));
     } else {
-      let v = FIXED[e.type] || 'typed' + n + 'x'; if (e.type === 'email') v += '@example.org'; if (e.type === 'url') v = 'https://example.org/' + v;
+      let v = FIXED[e.type] || 'typed' + n + 'x' + (round || ''); if (e.type === 'email') v += '@example.org'; if (e.type === 'url') v = 'https://example.org/' + v;
       if (e.maxLength > 0) v = v.slice(0, e.maxLength);
       set(e, 'value', v);
     }
@@ -162,37 +178,49 @@ export function lostOf(emptied: readonly Filled[], sent: readonly Sent[]): Fille
  * when it could not be clicked; sent holds the requests of the page, emptied before each click. An error on the way cuts
  * the pass short (partial): what was found before it is kept, and the caller's other passes go on.
  */
-export async function typingPass({ ev, load, rest, where, click, sent, scope, resets, budgetMs }: Pass): Promise<Typing> {
+export async function typingPass({ ev, load, rest, where, click, sent, scope, resets, budgetMs, answerMs = ANSWER_MS }: Pass): Promise<Typing> {
   const started = Date.now();
   const { fields, buttons }: { fields: number; buttons: { action: string; text: string; path: string; givesUp: boolean }[] } = await ev(reachable(scope, resets));
   const out: Typing = { fields, clicked: 0, lost: [], skipped: buttons.filter((b) => b.givesUp).map((b) => b.text) };
   if (!fields) return out;
-  let first = true;
+  let round = 0;
+  const untried: string[] = [];
   const byTyping = new Set<string>();
   for (const b of buttons) {
     if (b.givesUp) continue;
     if (Date.now() - started > budgetMs) { out.partial = `the typing pass's budget (${budgetMs} ms) ran out after ${out.clicked} click(s)`; break; }
     try {
-      if (!first) await load();
-      first = false;
-      await ev(fillAll(scope));
+      if (round) await load();
+      await ev(fillAll(scope, round++));
       await rest();
       const at: { found: boolean; typed: Filled[]; emptied: string[] } = await ev(aim(scope, b.action));
       for (const name of at.emptied) byTyping.add(name);
-      if (!at.found || !at.typed.length) continue;
+      if (!at.found || !at.typed.length) { untried.push(b.text); continue; }
       sent.length = 0;
-      if (!(await click())) { out.skipped.push(b.text); continue; }
+      if (!(await click())) { out.skipped.push(b.text); untried.push(b.text); continue; }
       out.clicked++;
       const now = await where();
       if (now === "left" || now === "asked") continue;
-      const back: { emptied: Filled[]; bridged: Sent[] } | null = await ev(readBack(scope, now === "again" ? at.typed : undefined));
-      const lost = back ? lostOf(back.emptied, [...sent, ...back.bridged]) : [];
-      if (lost.length) out.lost.push({ button: b.text, path: b.path, fields: [...new Set(lost.map((t) => t.name))] });
+      const read = async () => {
+        const back: { emptied: Filled[]; bridged: Sent[] } | null = await ev(readBack(scope, now === "again" ? at.typed : undefined));
+        return back ? lostOf(back.emptied, [...sent, ...back.bridged]) : [];
+      };
+      let lost = await read();
+      const t0 = Date.now();
+      let seen = sent.length, last = t0;
+      const waiting = () => sent.some((q) => q.done === false);
+      while (lost.length && Date.now() - last < SILENT_MS && Date.now() - t0 < answerMs) {
+        await sleep(50);
+        if (waiting() || sent.length !== seen) { seen = sent.length; last = Date.now(); continue; }
+        lost = await read();
+      }
+      if (lost.length) out.lost.push({ button: b.text, path: b.path, fields: [...new Set(lost.map((t) => t.name))], ...(waiting() ? { unanswered: true as const } : {}) });
     } catch (e) {
       out.partial = `the typing pass stopped at "${b.text}": ${e instanceof Error ? e.message : String(e)}`;
       break;
     }
   }
+  if (untried.length) out.untried = untried;
   if (byTyping.size) out.by_typing = [...byTyping];
   return out;
 }
