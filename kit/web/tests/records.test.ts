@@ -702,6 +702,86 @@ describe("the app's server", () => {
     second.r.close();
   });
 
+  /** A page of an app with a sign-in, its reads' store as slow as the test wants, and what each person had sent. */
+  function signedInPage(storeSession: () => Promise<unknown> = async () => undefined) {
+    const net = { up: true, who: "ann" as string | null };
+    const sent: { as: string | null; owner: unknown; record: unknown }[] = [];
+    const store = memoryReads();
+    const outbox = createOutbox({
+      owner: "ann",
+      send: async (events) => {
+        if (!net.up) throw new TypeError("offline");
+        sent.push(...events.map((e) => ({ as: net.who, owner: e.owner, record: e.record })));
+        return { results: events.map((e) => ({ id: e.id, status: "applied" as const })) };
+      },
+    });
+    const held = { ...store, session: async () => { await storeSession(); return store.session(); } };
+    const reads = createReads({ store: held, fetch: (async () => new Response(JSON.stringify({ lists: { t: [] } }), { headers: { "content-type": "application/json" } })) as typeof globalThis.fetch });
+    return { net, sent, store, outbox, reads };
+  }
+
+  it("sends a write made just before a sign-out for its author, or keeps it for them", async () => {
+    for (const up of [true, false]) {
+      // (the browser's store answers in a later task, never at once)
+      const a = signedInPage(settle);
+      const window = fakeWindow();
+      const r = createRecords({ lists: ["t"], places: [serverPlace("garden", { ...a, window })] });
+      await r.ready;
+      a.net.up = up;
+      r.put("t", { id: "typed" });
+      // The sign-out button's click is the page's next task.
+      await new Promise((next) => setImmediate(next));
+      const left = await a.outbox.signOut();
+      const anns = [{ as: "ann", owner: "ann", record: "typed" }];
+      expect({ sent: a.sent, kept: left.kept }).toEqual(up ? { sent: anns, kept: 0 } : { sent: [], kept: 1 });
+      r.close();
+      a.net.up = true;
+      a.net.who = "ann";
+      await a.outbox.setOwner("ann");
+      await a.outbox.flush();
+      expect(a.sent).toEqual(anns);
+    }
+  });
+
+  it("never sends a write as the next person, however slow the browser's store is", async () => {
+    let answer = () => {};
+    const slow = new Promise<void>((ok) => { answer = ok; });
+    const a = signedInPage(() => slow);
+    await a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id: "bens" }] } } }, await a.store.session());
+    const place = serverPlace("garden", { ...a, window: fakeWindow() });
+    a.net.up = false;
+    const writing = place.write({ list: "t", id: "anns", doc: { id: "anns" } });
+    expect(await a.outbox.signOut()).toMatchObject({ sent: 0, kept: 1 });
+    a.net.up = true;
+    a.net.who = "ben";
+    await a.outbox.setOwner("ben");
+    answer();
+    await writing;
+    await a.outbox.flush();
+    expect(a.sent).toEqual([]);
+    expect(await a.outbox.status()).toMatchObject({ pending: 0, others: 1 });
+  });
+
+  it("does not put a copy brought in by one person in what the next one sees offline", async () => {
+    const a = signedInPage();
+    const kept = async (id: string) => a.store.put({ path: "/api/records", at: "2026-01-01T00:00:00.000Z", data: { lists: { t: [{ id }] } } }, await a.store.session());
+    await kept("anns");
+    let answer = () => {};
+    const asked = new Promise<Response>((ok) => { answer = () => ok(new Response("{}")); });
+    const place = serverPlace("garden", { ...a, window: fakeWindow(), fetch: (() => asked) as typeof globalThis.fetch });
+    let after: unknown;
+    const get = a.reads.get;
+    // What is kept as the replacement ends, before the lists are asked again.
+    a.reads.get = async (path) => { after = (await a.store.get(path))?.data; return get(path); };
+    const replacing = place.replace!({ t: [{ id: "anns-copy" }] }, () => undefined);
+    await settle();
+    await a.reads.clear();
+    await kept("bens");
+    answer();
+    await replacing;
+    expect(after).toEqual({ lists: { t: [{ id: "bens" }] } });
+  });
+
   it("does not keep a record the server refused", async () => {
     const a = app({ check: (_l, _id, doc) => (doc && doc.bad ? "refusé" : null) });
     const d = a.device();

@@ -1044,8 +1044,10 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
 
     async write({ list, id, doc }) {
       writes += 1;
-      const session = await reads.session();
-      const keep = () => reads.change(path, (data) => withChange(data, { list, id, doc }), session);
+      // Asked now, waited for only by the kept copy: the outbox takes the event before anything else can happen on the
+      // page. A sign-out in the next task would otherwise leave it with no author, or with the next person's name.
+      const session = reads.session();
+      const keep = async () => reads.change(path, (data) => withChange(data, { list, id, doc }), await session);
       const event = await outbox.add({ list, record: id, doc });
       // The copy on the device holds it from now on, whoever sends it (this page, a later one, the status chip): the
       // server may stop before the next read, and the record of before would then be written over this one.
@@ -1075,6 +1077,8 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
     },
 
     async replace(all, progress) {
+      // As it begins: whoever signs in before the server has answered does not get this copy.
+      const session = reads.session();
       await outbox.flush();
       if ((await outbox.pending()).length) throw new RecordRefused("des modifications attendent encore d'être envoyées");
       const total = Object.values(all).reduce((n, l) => n + l.length, 0);
@@ -1083,7 +1087,7 @@ export function serverPlace(name, { path = "/api/records", outbox = createOutbox
         const res = await fetch(`${path}/replace`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ lists: all }) });
         if (!res.ok) throw new RecordRefused((await res.json().catch(() => null))?.why ?? `le serveur a répondu ${res.status}`);
         progress(total, total);
-        await reads.change(path, (data) => ({ ...data, lists: { ...data?.lists, ...all } }), await reads.session());
+        await reads.change(path, (data) => ({ ...data, lists: { ...data?.lists, ...all } }), await session);
       } finally {
         writes += 1;
       }
