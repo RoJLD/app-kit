@@ -120,6 +120,7 @@
   html[data-float-chip$=r] .ui-status{left:auto;right:16px}
   html[data-float-chip$=l] .ui-status,html[data-float-chip$=l] .ui-status-panel{left:16px;right:auto}
   :where(html:not([data-float-chip])) :where(.ui-status,.ui-status-panel):where(:dir(rtl)){left:16px;right:auto}
+  :where(html:not([data-float-chip])) :where(.ui-status:dir(rtl)){width:max-content}
   html[data-float-chip^=t] .ui-status-panel{top:54px;bottom:auto}
   html[data-float-chip$=r] .ui-status-panel{left:auto;right:16px}
   .hk-bar,.ui-status{touch-action:none;user-select:none;-webkit-user-select:none}
