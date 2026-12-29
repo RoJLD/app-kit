@@ -47,6 +47,14 @@
  *   impact, help, url), removed like any pin; a new pass replaces the last pass's pins that hold no comment, and pins
  *   at most 60 elements. window.hubKit.a11yScan() returns the pass as JSON ({ kind: 'hubkit.a11y/v1', axe, tags,
  *   count, violations }) without pinning; hub.ps1 check -Ui -A11y runs the same rules headless.
+ * - Room (kit 0.83.0, ADR-2026-12-26-kit-floating-room): while its bar shows, the page ends 76 px lower
+ *   (--ui-float-room on html, the same name as ui/base.css), so the bar never covers the last line; an app sets the name
+ *   to 0px on :root to do without.
+ * - Place (kit 0.83.0, ADR-2026-12-26-kit-movable-pieces): the bar and the status chip (ui/status.js) are dragged from
+ *   corner to corner, by mouse, finger or pen; Shift and an arrow move the one that has the focus; a right click, a
+ *   long press or the menu key opens « Place des boutons », a button per corner and the way back to the default. The
+ *   corners are kept per browser and per app (hubkit:place-bar, hubkit:place-chip), told by a "hubkit:place" event;
+ *   window.hubKit.floats(), setFloat('bar' or 'chip', 'tl', 'tr', 'bl', 'br' or 'auto') and resetFloats() do the same.
  * - Feedback on every action (kit 0.25.0, ADR-074): the actions (A11y, and the panels' Refresh, Check again, Copy,
  *   Send to Claude) are busy from the click (aria-busy) until they end, their outcome in their panel's status line, ✓
  *   or ✕ before it (data-ui-state), the convention of the kit's ui/hubui.js; Close, Clear and a pin's × are
@@ -86,10 +94,16 @@
   const dark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   let reviewing = false;
   const pins = [];
+  // The spans of time in which what moves the page is the kit's own doing (its views shown in turn, its pieces moved).
+  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()), scans = [];
 
   const css = `
   [data-dev-only]{display:none!important}
   html[data-dev=on] [data-dev-only]{display:revert!important}
+  :where(html:has(.hk-bar:not([hidden])):not([data-float-bar^=t])){--ui-float-room:76px}
+  :where(html[data-float-bar^=t]:has(.hk-bar:not([hidden]))){--ui-float-room-top:76px}
+  :where(html){padding-block:var(--ui-float-room-top,0px) var(--ui-float-room,0px);scroll-padding-block:var(--ui-float-room-top,0px) var(--ui-float-room,0px)}
+  @media print{:where(html){padding-block:0}}
   .hk-bar{position:fixed;right:16px;bottom:16px;z-index:2147483000;display:flex;gap:8px;font:600 14px/1.2 system-ui,sans-serif}
   .hk-bar button{min-height:44px;padding:0 14px;border-radius:999px;border:2px solid #111;background:#fff;color:#111;cursor:pointer}
   .hk-bar button[aria-pressed=true]{background:#111;color:#fff}
@@ -98,6 +112,19 @@
   .hk-pin{outline:3px solid #e6261f!important;outline-offset:2px!important}
   .hk-overflow{outline:3px dashed #d4009b!important;outline-offset:-1px!important}
   .hk-panel{position:fixed;right:16px;bottom:72px;z-index:2147483000;width:min(380px,calc(100vw - 32px));max-height:60vh;overflow:auto;background:#fff;color:#111;border:2px solid #111;border-radius:12px;padding:12px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+  html[data-float-bar^=t] .hk-bar{top:16px;bottom:auto}
+  html[data-float-bar$=l] .hk-bar{left:16px;right:auto}
+  html[data-float-bar^=t] .hk-panel{top:72px;bottom:auto}
+  html[data-float-bar$=l] .hk-panel{left:16px;right:auto}
+  html[data-float-chip^=t] .ui-status{top:16px;bottom:auto}
+  html[data-float-chip$=r] .ui-status{left:auto;right:16px}
+  html[data-float-chip^=t] .ui-status-panel{top:54px;bottom:auto}
+  html[data-float-chip$=r] .ui-status-panel{left:auto;right:16px}
+  .hk-bar,.ui-status{touch-action:none;user-select:none;-webkit-user-select:none}
+  .ui-status{cursor:grab}
+  .hk-moving,.hk-moving button{cursor:grabbing!important}
+  .hk-place .hk-actions button{min-width:44px;min-height:44px}
+  .hk-said{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .hk-panel h2{font-size:16px;margin:0 0 8px}
   .hk-panel ol{margin:0 0 10px;padding-left:20px}
   .hk-panel li{margin-bottom:8px}
@@ -326,6 +353,140 @@
     }
     return parts.join(' > ');
   }
+  // The floating pieces' place (kit 0.83.0, ADR-2026-12-26-kit-movable-pieces): the bar and the status chip (ui/status.js)
+  // each sit in a corner. The chosen corners are written on <html>, so a chip mounted later is born in its own; the
+  // default corner writes nothing. Two pieces never share a corner: the other one takes the place that was left.
+  const HOME = { bar: 'br', chip: 'bl' }, CORNERS = ['tl', 'tr', 'bl', 'br'], PIECES = { bar: '.hk-bar', chip: '.ui-status' };
+  const place = Object.assign({}, HOME), html = document.documentElement, FR = /^fr/i.test(html.lang || '');
+  const WORDS = FR
+    ? { title: 'Place des boutons', bar: 'Dev, jour et nuit', chip: 'État de l\'app', tl: 'en haut à gauche', tr: 'en haut à droite', bl: 'en bas à gauche', br: 'en bas à droite',
+      help: 'Ils se glissent aussi d\'un coin à l\'autre, ou se déplacent avec Maj et les flèches.', home: 'Place par défaut', close: 'Fermer', hint: 'Glisser pour déplacer, clic droit pour choisir la place' }
+    : { title: 'Place of the buttons', bar: 'Dev, day and night', chip: 'State of the app', tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right',
+      help: 'They can also be dragged from corner to corner, or moved with Shift and the arrows.', home: 'Default place', close: 'Close', hint: 'Drag to move, right click to choose the place' };
+  bar.title = WORDS.hint;
+  const placePanel = document.createElement('div'); placePanel.className = 'hk-panel hk-place'; placePanel.hidden = true;
+  placePanel.setAttribute('role', 'region'); placePanel.setAttribute('aria-label', WORDS.title);
+  const placeSaid = document.createElement('div'); placeSaid.className = 'hk-said'; placeSaid.setAttribute('role', 'status');
+  document.body.append(placePanel, placeSaid);
+  for (const p of Object.keys(HOME)) { const c = store.get('place-' + p); if (CORNERS.includes(c)) place[p] = c; }
+  if (place.bar === place.chip) Object.assign(place, HOME);
+  writePlace();
+  function writePlace() {
+    for (const [p, key] of [['bar', 'floatBar'], ['chip', 'floatChip']]) {
+      if (place[p] === HOME[p]) delete html.dataset[key]; else html.dataset[key] = place[p];
+    }
+  }
+  function pieceNode(p) { return p === 'bar' ? bar : document.querySelector(PIECES.chip); }
+  function pieceOf(n) { return n && n.closest ? Object.keys(PIECES).find(p => n.closest(PIECES[p])) || null : null; }
+  /** Puts the pieces where next says; from: a piece's box when it was let go, so that it glides from there. */
+  function setPlace(next, from) {
+    const nodes = ['bar', 'chip'].map(pieceNode), was = nodes.map((n, i) => (from && from.i === i ? from.box : n && n.getBoundingClientRect ? n.getBoundingClientRect() : null));
+    const changed = Object.keys(HOME).some(p => next[p] !== place[p]);
+    if (changed) {
+      // The page's room moves with them, on purpose: not a shift of the page's own (ADR-064).
+      const span = [now(), Infinity]; scans.push(span); setTimeout(() => { span[1] = now(); if (scans.length > 20) scans.shift(); }, 300);
+      Object.assign(place, next);
+      for (const p of Object.keys(HOME)) store.set('place-' + p, place[p] === HOME[p] ? '' : place[p]);
+      writePlace();
+    }
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    nodes.forEach((n, i) => {
+      if (still || !n || !was[i] || typeof n.animate !== 'function') return;
+      const r = n.getBoundingClientRect(), x = was[i].left - r.left, y = was[i].top - r.top;
+      if (x || y) n.animate([{ translate: x + 'px ' + y + 'px' }, { translate: '0px 0px' }], { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+    });
+    if (changed) document.dispatchEvent(new CustomEvent('hubkit:place', { detail: floats() }));
+    drawPlace();
+    return changed;
+  }
+  function floats() { return { bar: place.bar, chip: place.chip }; }
+  function movePiece(p, corner, from) {
+    const to = corner === 'auto' ? HOME[p] : corner;
+    if (!HOME[p] || !CORNERS.includes(to)) return false;
+    const other = p === 'bar' ? 'chip' : 'bar', next = { [p]: to, [other]: place[other] === to ? place[p] : place[other] };
+    if (setPlace(next, from)) placeSaid.textContent = WORDS[p] + ' : ' + WORDS[to];
+    return true;
+  }
+  let placeFor = null, placeBack = null;
+  function openPlace(p, back) {
+    setBacklog(false); setLayout(false); panel.hidden = true;
+    placeFor = p; placeBack = back; placePanel.hidden = false; drawPlace();
+    const first = placePanel.querySelector ? placePanel.querySelector('[data-place="' + p + '-' + place[p] + '"]') : null;
+    if (first) first.focus();
+  }
+  function closePlace() {
+    if (placePanel.hidden) return;
+    placePanel.hidden = true;
+    if (placeBack && placeBack.focus) placeBack.focus();
+    panel.hidden = !reviewing && pins.length === 0; draw();
+  }
+  function drawPlace() {
+    if (placePanel.hidden) return;
+    const c = place[placeFor], s = placePanel.style, held = document.activeElement, had = held && held.dataset ? held.dataset.place : null;
+    s.top = c[0] === 't' ? '72px' : 'auto'; s.bottom = c[0] === 't' ? 'auto' : '72px';
+    s.left = c[1] === 'l' ? '16px' : 'auto'; s.right = c[1] === 'l' ? 'auto' : '16px';
+    placePanel.textContent = '';
+    placePanel.append(el('h2', WORDS.title));
+    for (const p of ['chip', 'bar']) {
+      const n = pieceNode(p); if (!n || n.hidden) continue;
+      const row = el('div', '', 'hk-actions'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', WORDS[p]);
+      CORNERS.forEach((k, i) => {
+        const b = instant(el('button', '↖↗↙↘'[i], place[p] === k ? '' : 'hk-ghost')); b.type = 'button'; b.dataset.place = p + '-' + k;
+        b.setAttribute('aria-label', WORDS[p] + ', ' + WORDS[k]); b.title = WORDS[k]; b.setAttribute('aria-pressed', String(place[p] === k));
+        b.addEventListener('click', () => movePiece(p, k)); row.append(b);
+      });
+      placePanel.append(el('h3', WORDS[p]), row);
+    }
+    placePanel.append(el('p', WORDS.help, 'hk-why'));
+    const actions = el('div', '', 'hk-actions'), home = instant(el('button', WORDS.home)), close = instant(el('button', WORDS.close, 'hk-ghost'));
+    home.type = close.type = 'button'; home.dataset.place = 'home';
+    home.addEventListener('click', () => { if (setPlace(Object.assign({}, HOME))) placeSaid.textContent = WORDS.home; });
+    close.addEventListener('click', closePlace);
+    actions.append(home, close); placePanel.append(actions);
+    // Drawn again under the focus: the button that had it gets it back.
+    if (had) { const b = placePanel.querySelector('[data-place="' + had + '"]'); if (b) b.focus(); }
+  }
+  // The drag, by mouse, finger or pen: nothing moves before 8 px, so a tap stays a tap; the piece goes to the corner
+  // the pointer is let go in; Escape, or a pointer the browser takes back, leaves it where it was.
+  let drag = null, swallow = false;
+  document.addEventListener('pointerdown', e => {
+    const p = e.button === 0 && e.isPrimary !== false ? pieceOf(e.target) : null;
+    drag = p ? { p, node: pieceNode(p), id: e.pointerId, x: e.clientX, y: e.clientY, moved: false } : null;
+  }, true);
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const x = e.clientX - drag.x, y = e.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.hypot(x, y) < 8) return;
+      drag.moved = true; drag.node.classList.add('hk-moving');
+      try { drag.node.setPointerCapture(e.pointerId); } catch (_) { /* the pointer is gone: its end comes */ }
+    }
+    drag.node.style.translate = x + 'px ' + y + 'px';
+  }, true);
+  function endDrag(e, keep) {
+    const d = drag; drag = null;
+    if (!d || !d.moved) return;
+    const from = { i: d.p === 'bar' ? 0 : 1, box: d.node.getBoundingClientRect() };
+    d.node.style.translate = ''; d.node.classList.remove('hk-moving');
+    // The click that ends a drag presses no button.
+    swallow = true; setTimeout(() => { swallow = false; }, 50);
+    movePiece(d.p, keep ? (e.clientY < innerHeight / 2 ? 't' : 'b') + (e.clientX < innerWidth / 2 ? 'l' : 'r') : place[d.p], from);
+  }
+  document.addEventListener('pointerup', e => { if (drag && e.pointerId === drag.id) endDrag(e, true); }, true);
+  document.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) endDrag(e, false); }, true);
+  document.addEventListener('click', e => { if (!swallow) return; swallow = false; e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  document.addEventListener('contextmenu', e => {
+    const p = pieceOf(e.target); if (!p) return;
+    e.preventDefault(); if (drag && drag.moved) return;
+    drag = null; openPlace(p, e.target.closest('button, [tabindex]'));
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && drag && drag.moved) { endDrag(e, false); return; }
+    if (e.key === 'Escape' && placePanel.contains && placePanel.contains(e.target)) { closePlace(); return; }
+    const p = e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey ? pieceOf(e.target) : null, at = p && place[p];
+    const to = at && { ArrowUp: 't' + at[1], ArrowDown: 'b' + at[1], ArrowLeft: at[0] + 'l', ArrowRight: at[0] + 'r' }[e.key];
+    if (to) { e.preventDefault(); movePiece(p, to); }
+  }, true);
   let hovered = null;
   document.addEventListener('mouseover', e => {
     if (!reviewing || inKit(e.target)) return;
@@ -560,9 +721,8 @@
   // load included, buffered). The counter is the CLS: the largest session window (gaps under 1 s, 5 s at most) of
   // the shifts no input explains. A shift within 500 ms of a click on the page is the click's: not counted, it is
   // pinned for review on the element that moved (else the clicked one), once per element.
-  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
   const shiftsOn = typeof PerformanceObserver === 'function' && Array.isArray(PerformanceObserver.supportedEntryTypes) && PerformanceObserver.supportedEntryTypes.includes('layout-shift');
-  const SHIFT_AFTER_CLICK = 500, shifts = [], scans = [];
+  const SHIFT_AFTER_CLICK = 500, shifts = [];
   let shiftObs = null, lastClick = null, cls = 0, win = 0, winFirst = 0, winLast = 0, counted = 0, pinnedShifts = 0;
   document.addEventListener('click', e => {
     if (reviewing || !e.target || inKit(e.target)) return;
@@ -707,7 +867,7 @@
     return JSON.parse(JSON.stringify({ kind: 'hubkit.shifts/v1', app: APP, kit_version: VERSION, url: location.href, supported: shiftsOn,
       cls: Math.round(cls * 10000) / 10000, level: shiftsOn ? clsLevel() : null, count: counted, pinned: pinnedShifts, shifts }));
   }
-  window.hubKit = Object.assign(window.hubKit || {}, { setDev, setTheme, setPalette, setBacklog, setLayout, layoutScan, layoutScanAll, layoutText, layoutShifts, a11yScan, a11yCheck: runA11y, a11y: () => (a11yData && !a11yData.running ? JSON.parse(JSON.stringify(a11yData)) : null), theme: () => ({ theme: chosen(), resolved: resolved() }), backlog: () => logData, layout: () => layData, version: VERSION, app: APP });
+  window.hubKit = Object.assign(window.hubKit || {}, { setDev, setTheme, setPalette, floats, setFloat: movePiece, resetFloats: () => setPlace(Object.assign({}, HOME)), setBacklog, setLayout, layoutScan, layoutScanAll, layoutText, layoutShifts, a11yScan, a11yCheck: runA11y, a11y: () => (a11yData && !a11yData.running ? JSON.parse(JSON.stringify(a11yData)) : null), theme: () => ({ theme: chosen(), resolved: resolved() }), backlog: () => logData, layout: () => layData, version: VERSION, app: APP });
   window.HubKit = window.hubKit;
   applyTheme();
   setDev(dev);
