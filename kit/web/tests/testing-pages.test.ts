@@ -222,12 +222,12 @@ document.addEventListener("click", (e) => { if (e.target.closest("button")) draw
     expect(await probeApp({ root, env: ENV })).toEqual([]);
   }, 120_000);
 
-  live("fills each row of a list whose fields share a name, though each change draws the rows again", async () => {
-    const page = (keep: boolean) => `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+  live("fills each row of a list whose fields share a name, though each change draws the rows again, or moves them", async () => {
+    const page = (keep: boolean) => `<!DOCTYPE html><html lang="en"><title>G</title><main></main><button id="turn">Turn</button><script>
 let kept = [{ done: false, note: "" }, { done: false, note: "" }]; const main = document.querySelector("main");
-const draw = () => { main.innerHTML = kept.map((r, i) => '<p data-i="' + i + '"><input type="checkbox" name="done" aria-label="done"' + (r.done ? " checked" : "") + '><input name="note" aria-label="note" value="' + r.note + '"></p>').join("") + "<button>Next</button>"; };
-document.addEventListener("change", (e) => { const r = kept[e.target.parentNode.dataset.i]; r.done = e.target.type === "checkbox" ? e.target.checked : r.done; if (e.target.name === "note") r.note = e.target.value; draw(); });
-document.addEventListener("click", (e) => { if (e.target.closest("button")) { if (!${keep}) kept[1].note = ""; draw(); } }); draw();</script></html>`;
+const draw = () => { main.innerHTML = kept.map((r, i) => '<p data-id="' + i + '"><input type="checkbox" name="done" aria-label="done"' + (r.done ? " checked" : "") + '><input name="note" aria-label="note" value="' + r.note + '"></p>').join("") + "<button>Next</button>"; };
+document.addEventListener("change", (e) => { const r = kept[e.target.parentNode.dataset.id]; r.done = e.target.type === "checkbox" ? e.target.checked : r.done; if (e.target.name === "note") r.note = e.target.value; draw(); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) { if (!${keep} && e.target.id !== "turn") kept[1].note = ""; draw(); if (e.target.id === "turn") main.prepend(main.children[1]); } }); draw();</script></html>`;
     const tried = (keep: boolean) => {
       const root = garden(), file = join(root, "src", "node", "server.ts");
       writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page(keep))});`));

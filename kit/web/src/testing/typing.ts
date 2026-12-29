@@ -20,8 +20,8 @@
 
 /** What the page sent, and whether it was accepted. unread: it had a body that the browser does not give (a file). */
 export interface Sent { body: string; ok: boolean; unread?: boolean }
-/** A field filled: its name (nth, among the fields of that name), what the page had drawn and what was typed. */
-export interface Filled { name: string; nth?: number; type: string; was: string | boolean; v: string | boolean }
+/** A field filled: its name (near and nth tell apart those that share it), what the page had drawn and what was typed. */
+export interface Filled { name: string; near?: string; nth?: number; type: string; was: string | boolean; v: string | boolean }
 export interface Typing {
   fields: number;
   clicked: number;
@@ -64,9 +64,14 @@ const REACH = (scope?: string) => `
   const fields = () => reach('input,select,textarea').filter((e) => !e.readOnly && !${JSON.stringify(NOT_TYPED)}.includes(e.type));
   const nameOf = (e) => e.id ? '#' + CSS.escape(e.id) : e.name ? e.tagName.toLowerCase() + '[name=' + JSON.stringify(e.name) + ']' : path(e);
   const valueOf = (e) => e.type === 'checkbox' ? e.checked : e.value;
-  // rows may give their fields the same name: told apart by their order
-  const at = (t) => { try { return root.querySelectorAll(t.name)[t.nth || 0] || null; } catch { return null; } };
-  const whereIs = (e) => { const name = nameOf(e); try { return { name, nth: Math.max(0, [...root.querySelectorAll(name)].indexOf(e)) }; } catch { return { name, nth: 0 }; } };
+  // Fields may share a name: told apart by what is around them (an id, a row's data-id or data-key, a form's data-), then by
+  // their order there. So a row is found where it went, and another screen's field is not taken for this one.
+  const around = (e) => { const out = []; for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) {
+    if (x.getAttribute('id')) { out.push('#' + x.getAttribute('id')); break; }
+    for (const n of x.getAttributeNames()) if (n === 'data-id' || n === 'data-key' || (x.localName === 'form' && n.startsWith('data-'))) out.push(n + '=' + x.getAttribute(n)); } return out.join(' '); };
+  const alike = (name, near) => { try { return [...root.querySelectorAll(name)].filter((x) => around(x) === near); } catch { return []; } };
+  const at = (t) => alike(t.name, t.near)[t.nth] || null;
+  const whereIs = (e) => { const name = nameOf(e), near = around(e); return { name, near, nth: Math.max(0, alike(name, near).indexOf(e)) }; };
   // One button of each action: the page's own word for it (data-a, data-action, data-act), else its id, name or text.
   const actionOf = (e) => { const d = e.dataset; const w = d.a || d.action || d.act || e.id || e.name || words(e).replace(/\\d+/g, '#'); return e.tagName.toLowerCase() + ' ' + w; };`;
 
