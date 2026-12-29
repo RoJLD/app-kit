@@ -989,11 +989,11 @@ describe("access: who can reach the app, from this computer", () => {
       expect(await run("access", "me", "--apply")).toBe(0);
       expect(asked("serve")).toEqual([`serve --https=${port} off`]);
       expect(says()).toContain("Close it: tailscale funnel --tcp=443 off");
-      ts.serve = { ...mine(), AllowFunnel: { [`${NAME}:${port}`]: true } };
+      ts.serve = { TCP: { ...mine().TCP, 443: { TCPForward: `127.0.0.1:${port}` } }, Web: mine().Web, AllowFunnel: { [`${NAME}:443`]: true, [`${NAME}:${port}`]: true } };
       ts.asked = [];
       await run("access", "me", "--apply");
       expect(asked("serve")).toEqual([]);
-      expect(says()).toContain(`Close it: tailscale funnel --https=${port} off`);
+      expect(says()).toContain(`Close it: tailscale funnel --tcp=443 off, then tailscale funnel --https=${port} off`);
       ts.serve = {};
       await run("access", "phone", "--apply");
       const real = options.exec!;

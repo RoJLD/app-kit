@@ -226,6 +226,16 @@ describe("the https door", () => {
     expect(await send(60)).toBe("");
   });
 
+  it("waits for an app that has not read a large body yet", async () => {
+    putCertificate(folder, makeCertificate([NAME]));
+    await start(undefined, 150, async (r) => { await new Promise((ok) => setTimeout(ok, 450)); return new Response(String((await r.arrayBuffer()).byteLength)); });
+    const s = await through(LINE);
+    const over = closed(s);
+    s.write(`POST /x HTTP/1.1\r\nHost: ${NAME}\r\nConnection: close\r\nContent-Length: 3000000\r\n\r\n`);
+    s.write(Buffer.alloc(3_000_000, 97));
+    expect(await over).toMatch(/3000000$/);
+  });
+
   it("closes at once, with a request half written", async () => {
     putCertificate(folder, makeCertificate([NAME]));
     await start();

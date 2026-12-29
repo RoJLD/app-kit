@@ -94,8 +94,8 @@ export class Tailscale {
     throw new Refused(`your private network's own server gives this computer no https certificate, and a passkey needs one. Put in ${folder} the certificate of a name that leads to ${mine[0] ?? "this computer's private address"}, as tls.crt and tls.key, then ask again`);
   }
 
-  /** What the app is given to; whether the entry on its port is its own, and by which way; the port Funnel has, and what closes it. */
-  async #entry(): Promise<{ what: Carried; own: boolean; way: Way; at: string; close: string }> {
+  /** What the app is given to; whether the entry on its port is its own, and by which way; the ports Funnel has, and what closes them. */
+  async #entry(): Promise<{ what: Carried; own: boolean; way: Way; at: string[]; close: string }> {
     const top = await this.#read<Served>("serve", "status", "--json");
     const all = top ? [top, ...Object.values(top.Foreground ?? {})] : [];
     const port = String(this.#cfg.port);
@@ -109,14 +109,16 @@ export class Tailscale {
     // Funnel on the app's port, or on another one, 443 by default, that leads to the app or to its door.
     const app = [this.#cfg.port, doorPort(this.#cfg.port)];
     const leads = (to: string | undefined) => app.includes(portOf(to) ?? -1);
+    const funnels = new Map<string, string>();
     for (const name of all.flatMap((s) => Object.entries(s.AllowFunnel ?? {}).flatMap(([n, yes]) => (yes ? [n] : [])))) {
       const at = name.slice(name.lastIndexOf(":") + 1);
       const raw = all.flatMap((s) => s.TCP?.[at]?.TCPForward ?? []);
       if (at === port || raw.some(leads) || all.some((s) => Object.values(s.Web?.[name]?.Handlers ?? {}).some((h) => leads(h.Proxy)))) {
-        return { what: "internet", own, way, at, close: `tailscale funnel --${raw.length ? "tcp" : "https"}=${at} off` };
+        funnels.set(at, `tailscale funnel --${raw.length ? "tcp" : "https"}=${at} off`);
       }
     }
-    return { what: !tcp.length && !goes.length ? "nothing" : own ? "private" : "other", own, way, at: port, close: "" };
+    if (funnels.size) return { what: "internet", own, way, at: [...funnels.keys()], close: [...funnels.values()].join(", then ") };
+    return { what: !tcp.length && !goes.length ? "nothing" : own ? "private" : "other", own, way, at: [], close: "" };
   }
 
   /** Read from Tailscale each time; "nothing" when it is not there. */
@@ -128,7 +130,7 @@ export class Tailscale {
   async free(): Promise<Carried> {
     const { what: now, at, close } = await this.#entry();
     const port = this.#cfg.port;
-    if (now === "internet") throw new Refused(`Tailscale Funnel gives the app to the whole internet, on port ${at}. Close it first: ${close} (tailscale serve status shows it)`);
+    if (now === "internet") throw new Refused(`Tailscale Funnel gives the app to the whole internet, on port ${at.join(" and ")}. Close it first: ${close} (tailscale serve status shows it)`);
     if (now === "other") throw new Refused(`Tailscale already serves something else on port ${port} (tailscale serve status shows it)`);
     return now;
   }
@@ -156,7 +158,7 @@ export class Tailscale {
   async withdraw(): Promise<{ gone: boolean; kept?: string; funnel?: string }> {
     const { what, own, way, at, close } = await this.#entry();
     const funnel = what === "internet" ? { funnel: close } : {};
-    if (!own || (what === "internet" && at === String(this.#cfg.port))) return { gone: false, ...funnel };
+    if (!own || (what === "internet" && at.includes(String(this.#cfg.port)))) return { gone: false, ...funnel };
     const off = ["serve", `--${way}=${this.#cfg.port}`, "off"];
     const r = await this.#run(off).catch(() => null);
     return r?.code === 0 ? { gone: true, ...funnel } : { gone: false, kept: `tailscale ${off.join(" ")}`, ...funnel };

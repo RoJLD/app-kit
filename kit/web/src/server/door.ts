@@ -73,21 +73,21 @@ class Client {
     this.#wait(() => true);
     socket.once("close", () => clearTimeout(this.#late));
   }
-  /** Ends the connection when `late` still holds and nothing more came for `idleMs`, or five times that in all. */
-  #wait(late: () => boolean, since = Date.now()): void {
+  /** Ends the connection when `late` still holds and nothing more came for `idleMs`, unless the app has not read what came (`full`), or five times that in all. */
+  #wait(late: () => boolean, full: () => boolean = () => false, since = Date.now()): void {
     clearTimeout(this.#late);
     const socket = this.#socket, got = socket.bytesRead;
     if (socket.destroyed) return;
     this.#late = setTimeout(() => {
       if (!late()) return;
-      if (socket.bytesRead === got || Date.now() - since >= 5 * this.#idleMs) socket.destroy();
-      else this.#wait(late, since);
+      if ((socket.bytesRead === got && !full()) || Date.now() - since >= 5 * this.#idleMs) socket.destroy();
+      else this.#wait(late, full, since);
     }, this.#idleMs).unref();
   }
   /** A request came: its body has to keep coming, and the answer takes all the time it needs. */
   serve(req: IncomingMessage, res: ServerResponse): void {
     this.#busy++;
-    this.#wait(() => !req.complete);
+    this.#wait(() => !req.complete, () => req.readableLength >= req.readableHighWaterMark);
     res.once("close", () => { if (--this.#busy === 0) this.#wait(() => true); });
   }
 }
