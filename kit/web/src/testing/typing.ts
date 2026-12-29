@@ -49,7 +49,9 @@ interface Pass {
   scope: string | undefined;
   resets: readonly string[] | undefined;
   budgetMs: number;
-  /** How long the pass may wait in all for the app's answers, half of it at most for one button: ANSWER_MS by default. */
+  /** Given what the pass finds as it starts: whoever cuts the run short has it. */
+  onStart?: (found: Typing) => void;
+  /** How long the pass may wait in all for the app's answers, a third of it at most for one button: ANSWER_MS by default. */
   answerMs?: number;
 }
 
@@ -57,6 +59,8 @@ interface Pass {
 export const ANSWER_MS = 40_000;
 /** Nothing sent, nothing waited for during this long: the page has said all it had to. */
 const SILENT_MS = 600;
+/** What an answer changes on the page is drawn within this long. */
+const DRAWN_MS = 250;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The buttons that give up what is typed, by their first word (the apps' French, and English). */
@@ -106,6 +110,7 @@ export function reachable(scope?: string, resets: readonly string[] = []): strin
 /** In the page: every field in reach filled as someone would (its input and change events sent), with other values at each round. */
 export function fillAll(scope?: string, round = 0): string {
   return `(async () => {${REACH(scope)}
+  const letter = (k) => String.fromCharCode(97 + k % 26); // no figure: any request holds one
   const round = ${round}, two = (k) => String(k).padStart(2, '0'), day = two(3 + round % 25), minute = two((7 + round) % 60);
   const FIXED = { date: '2001-02-' + day, time: '03:' + minute, month: '2001-' + two(2 + round % 11), week: '2001-W' + two(5 + round % 45), 'datetime-local': '2001-02-' + day + 'T03:' + minute, color: '#1234' + two((57 + round) % 100) };
   const set = (e, key, v) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), key).set.call(e, v);
@@ -128,7 +133,8 @@ export function fillAll(scope?: string, round = 0): string {
     } else {
       let v = FIXED[e.type] || 'typed' + n + 'x' + (round || ''); if (e.type === 'email') v += '@example.org'; if (e.type === 'url') v = 'https://example.org/' + v;
       // a short field keeps what changes from one round and one field to the next
-      if (e.maxLength > 0 && v.length > e.maxLength) v = (round.toString(36) + n.toString(36) + v).slice(0, e.maxLength);
+      if (e.maxLength === 1) v = letter(round + n);
+      else if (e.maxLength > 0 && v.length > e.maxLength) v = (letter(round) + letter(n) + v).slice(0, e.maxLength);
       set(e, 'value', v);
     }
     const v = valueOf(e);
@@ -181,10 +187,11 @@ export function lostOf(emptied: readonly Filled[], sent: readonly Sent[]): Fille
  * when it could not be clicked; sent holds the requests of the page, emptied before each click. An error on the way cuts
  * the pass short (partial): what was found before it is kept, and the caller's other passes go on.
  */
-export async function typingPass({ ev, load, rest, where, click, sent, scope, resets, budgetMs, answerMs = ANSWER_MS }: Pass): Promise<Typing> {
+export async function typingPass({ ev, load, rest, where, click, sent, scope, resets, budgetMs, onStart, answerMs = ANSWER_MS }: Pass): Promise<Typing> {
   const started = Date.now();
   const { fields, buttons }: { fields: number; buttons: { action: string; text: string; path: string; givesUp: boolean }[] } = await ev(reachable(scope, resets));
   const out: Typing = { fields, clicked: 0, lost: [], skipped: buttons.filter((b) => b.givesUp).map((b) => b.text) };
+  onStart?.(out);
   if (!fields) return out;
   let round = 0, waitMs = answerMs;
   const untried: string[] = [];
@@ -202,28 +209,33 @@ export async function typingPass({ ev, load, rest, where, click, sent, scope, re
       sent.length = 0;
       if (!(await click())) { out.skipped.push(b.text); untried.push(b.text); continue; }
       out.clicked++;
-      const now = await where();
+      let now = await where();
       if (now === "left" || now === "asked") continue;
-      const read = (): Promise<{ emptied: Filled[]; held: Filled[]; bridged: Sent[] } | null> => ev(readBack(scope, now === "again" ? at.typed : undefined));
-      const waiting = () => sent.some((q) => q.done === false);
-      const t0 = Date.now(), over = t0 + Math.min(waitMs, answerMs / 2);
-      while (waiting() && Date.now() < over) await sleep(50);
-      if (Date.now() - t0 > 100) await rest();
       // Seen emptied once, a field stays so until it holds something again on the screen, or an accepted request carried it:
       // one that is only gone for a moment (a page that says « Loading… », or that loads again) was not given back.
       const emptied = new Map<string, Filled>();
-      const lost = (back: Awaited<ReturnType<typeof read>>) => {
+      let bridged: Sent[] = [];
+      const look = async (): Promise<Filled[]> => {
+        const read = (): Promise<{ emptied: Filled[]; held: Filled[]; bridged: Sent[] } | null> => ev(readBack(scope, now === "again" ? at.typed : undefined)).catch(() => null);
+        let back = await read();
+        // another document since: the same page anew is read, another page says nothing more
+        if (!back && (now = await where()) === "again") back = await read();
         for (const t of back?.held ?? []) emptied.delete(JSON.stringify(t));
         for (const t of back?.emptied ?? []) emptied.set(JSON.stringify(t), t);
-        return lostOf([...emptied.values()], [...sent, ...(back?.bridged ?? [])]);
+        bridged = back?.bridged ?? bridged;
+        return lostOf([...emptied.values()], [...sent, ...bridged]);
       };
-      let found = lost(await read()), seen = sent.length, last = Date.now();
-      while (found.length && Date.now() - last < SILENT_MS && Date.now() < over) {
+      const waiting = () => sent.some((q) => q.done === false);
+      const here = () => now === "same" || now === "again"; // eslint-disable-line @typescript-eslint/no-unnecessary-condition
+      const t0 = Date.now(), over = t0 + Math.min(waitMs, answerMs / 3);
+      let found = await look(), seen = sent.length, last = waiting() ? t0 : 0;
+      while (here() && Date.now() < over && (waiting() || Date.now() - (last || t0) < (found.length ? SILENT_MS : last ? DRAWN_MS : 0))) {
         await sleep(50);
         if (waiting() || sent.length !== seen) { seen = sent.length; last = Date.now(); }
-        else found = lost(await read());
+        found = await look();
       }
-      waitMs -= Date.now() - t0;
+      const never = waiting() && Date.now() >= over;
+      waitMs = never && sent.every((q) => q.done === false) ? 0 : waitMs - (Date.now() - t0); // an app that answers nothing: no more waits
       if (found.length) out.lost.push({ button: b.text, path: b.path, fields: [...new Set(found.map((t) => t.name))], ...(waiting() ? { unanswered: true as const } : {}) });
     } catch (e) {
       out.partial = `the typing pass stopped at "${b.text}": ${e instanceof Error ? e.message : String(e)}`;

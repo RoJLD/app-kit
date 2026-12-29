@@ -58,6 +58,8 @@ export interface ProbeRequest<P extends PageSpec = PageSpec> {
 export interface Hooks<P extends PageSpec = PageSpec> {
   install?: (page: P) => string[];
   read?: (page: P) => Record<string, string>;
+  /** The page's row as its typing pass starts, filled as it goes: what was found is kept when the run is cut short. */
+  started?: (row: PageRow) => void;
 }
 interface Unit { i: number; kind: string; tag: string; why: string[]; interactive: boolean; text: string; path: string }
 export interface Kind { kind: string; tag: string; why: string[]; interactive: boolean; count: number; sampled: number; dead: number; outcome: string; text: string; path: string }
@@ -434,7 +436,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };
-      row.typing = await typingPass({ ev, load, rest, where, click, sent, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs });
+      row.typing = await typingPass({ ev, load, rest, where, click, sent, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs, onStart: (found) => { row.typing = found; hooks.started?.(row); } });
       await s("Network.disable");
       if (opts.typing === "only") return row;
       if (row.typing.clicked) units = await load();
@@ -555,6 +557,8 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
     try { cdp = await Promise.race([launch(req.browser, { width: opts.width, height: opts.height }), deadline]); }
     catch (e) { answer.error = said(e); return answer; }
     answer.browser = cdp.version;
+    let current: PageRow | null = null;
+    const following: Hooks<P> = { ...hooks, started: (row) => { current = row; hooks.started?.(row); } };
     const run = async () => {
       await cdp.send("Target.setDiscoverTargets", { discover: true });
       for (const t of req.targets || []) {
@@ -562,12 +566,16 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
         answer.targets.push(out);
         const { server, origin } = t.origin ? { server: null, origin: liveOrigin(t.origin) } : await serve(t.mounts || []);
         if (t.origin) await seed(origin, t.seed);
-        try { for (const p of t.pages || []) out.pages.push(await probePage(cdp, origin, p, inTime(), hooks, t.name)); }
+        try { for (const p of t.pages || []) { out.pages.push(await probePage(cdp, origin, p, inTime(), following, t.name)); current = null; } }
         finally { if (server) server.close(); }
       }
     };
     try { await Promise.race([run(), deadline]); answer.ok = true; }
-    catch (e) { answer.error = said(e); }
+    catch (e) {
+      answer.error = said(e);
+      const cut = current as PageRow | null;
+      if (cut?.typing) { cut.typing.partial ??= `cut short after ${cut.typing.clicked} click(s)`; answer.targets.at(-1)!.pages.push(cut); }
+    }
     finally { await cdp.close(); }
   } finally { clearTimeout(timer); }
   return answer;

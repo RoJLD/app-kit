@@ -291,6 +291,25 @@ main.onclick = async (e) => { if (!e.target.closest("button")) return; draw(); $
     expect(Date.now() - t0).toBeLessThan(60_000);
   }, 120_000);
 
+  live("sees a loss while a slow server has not answered, whatever the page does next, and tries on after a late reload", async () => {
+    const page = (first: string, then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button><button>On</button>'; }; draw(); const f = () => document.getElementById("name");
+f().value = sessionStorage.kept || ""; main.oninput = () => { sessionStorage.kept = f().value; }; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+main.onclick = async (e) => { if (!e.target.closest("button")) return; ${first} await fetch("/plants", { method: "POST", body: "{}" }); ${then} };`;
+    const tried = (first: string, then: string) => probeApp({ root: answering(page(first, then), 4000), env: ENV });
+    const lost = ["Go", "On"].map((b) => `/: a click on "${b}" empties what was typed in #name`);
+    const [said, left, kept, reloaded] = await Promise.all([tried("draw();", 'main.textContent = "Saved";'), tried("draw();", 'location.href = "/plants";'),
+      tried("", 'main.append("Saved"); await wait(100); location.reload();'), tried("sessionStorage.clear();", "location.reload();")]);
+    expect([said, left, kept, reloaded]).toEqual([lost, lost, [], lost]);
+  }, 120_000);
+
+  live("says what it found when the time runs out", async () => {
+    const page = `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name">' + Array.from({ length: 16 }, (_, i) => "<button>B" + String.fromCharCode(65 + i) + "</button>").join(""); }; draw();
+main.onclick = (e) => { if (e.target.closest("button")) { draw(); fetch("/plants", { method: "POST", body: "{}" }); } };`;
+    const lines = await probeApp({ root: answering(page, 3600_000), env: ENV, totalMs: 20_000 });
+    expect(lines[0]).toMatch(/^\/: a click on "BA" empties what was typed in #name, and the app had not answered/);
+    expect(lines.at(-1)).toMatch(/ran out|cut short|not finished/);
+  }, 120_000);
+
   live("a page that saves, then loads again, costs no wait", async () => {
     const page = `document.querySelector("main").innerHTML = '<input id="name" aria-label="name">' + [1, 2, 3, 4].map((n) => '<button id="b' + n + '">B' + n + '</button>').join(""); const f = document.getElementById("name"); f.value = sessionStorage.kept || "";
 f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("main").onclick = async (e) => { if (!e.target.closest("button")) return; const r = await fetch("/plants", { method: "POST", body: "{}" }); if (r.ok) location.reload(); };`;
@@ -301,7 +320,7 @@ f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("ma
 
   live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {
     // kept on the server at each change: loaded again, the page shows what the last round typed
-    const page = `const main = document.querySelector("main"); fetch("/plants").then((r) => r.json()).then((all) => { main.innerHTML = '<input id="note" maxlength="6" aria-label="note"><button id="one">One</button><button id="two">Two</button>';
+    const page = `const main = document.querySelector("main"); fetch("/plants").then((r) => r.json()).then((all) => { main.innerHTML = '<input id="note" maxlength="1" aria-label="note"><button id="one">One</button><button id="two">Two</button>';
 const note = document.getElementById("note"); note.value = all.length ? all.at(-1).note : ""; note.onchange = () => fetch("/plants", { method: "POST", body: JSON.stringify({ note: note.value }) });
 document.getElementById("two").onclick = () => { note.value = ""; }; });`;
     expect(await probeApp({ root: answering(page), env: ENV })).toEqual(['/: a click on "Two" empties what was typed in #note']);
