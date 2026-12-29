@@ -171,6 +171,13 @@ ${SERVER(true)}`);
     await expect(startApp({ root, env: ENV })).rejects.toThrow(/the app did not start: [\s\S]*no water/);
   });
 
+  it("waits for a slow server as long as it is told", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts"), server = readFileSync(file, "utf8");
+    writeFileSync(file, `await new Promise((ok) => setTimeout(ok, 1500));\n${server}`);
+    await expect(startApp({ root, env: ENV, startMs: 500 })).rejects.toThrow(/did not answer in 0.5 s/);
+    await (await startApp({ root, env: ENV, startMs: 60_000 })).stop();
+  }, 120_000);
+
   it("ends by itself, its folder with it, when its test is killed", async () => {
     const root = garden(), said = join(root, "said"), pages = pathToFileURL(join(import.meta.dirname, "..", "src", "testing", "pages.ts")).href;
     writeFileSync(join(root, "src", "node", "server.ts"), `writeFileSync(${JSON.stringify(said)}, JSON.stringify([process.pid, process.env.GARDEN_DB]));\n${SERVER(true)}`);
@@ -208,6 +215,52 @@ describe("its pages tried", () => {
     expect(await page("b.onclick = () => location.reload()")).toEqual(lost);
     expect(await page("b.onclick = () => { location.search = '?name=' + name.value; }".replace("name.value", "document.getElementById('name').value"))).toEqual([]);
     expect(await page("window.onbeforeunload = (e) => { e.preventDefault(); return 'x'; }; b.onclick = () => { document.getElementById('name').value = ''; }")).toEqual(lost);
+  }, 120_000);
+
+  live("types in the field on the screen, one at a time: what a page keeps while it draws again is not said lost", async () => {
+    // each change is taken a moment later, as a record's write is, and draws both fields again from what is kept
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let kept = { a: "", b: "" };
+const draw = () => { document.querySelector("main").innerHTML = ["a", "b"].map((k) => '<input id="' + k + '" aria-label="' + k + '" value="' + kept[k] + '">').join("") + "<button>Next</button>"; };
+document.addEventListener("input", (e) => { const next = { ...kept, [e.target.id]: e.target.value }; queueMicrotask(() => { kept = next; draw(); }); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual([]);
+  }, 120_000);
+
+  live("fills each row of a list whose fields share a name, though each change draws the rows again, or moves them", async () => {
+    const page = (keep: boolean) => `<!DOCTYPE html><html lang="en"><title>G</title><main></main><button id="turn">Turn</button><script>
+let kept = [{ done: false, note: "" }, { done: false, note: "" }]; const main = document.querySelector("main");
+const draw = () => { main.innerHTML = kept.map((r, i) => '<p data-id="' + i + '"><input type="checkbox" name="done" aria-label="done"' + (r.done ? " checked" : "") + '><input name="note" aria-label="note" value="' + r.note + '"></p>').join("") + "<button>Next</button>"; };
+document.addEventListener("change", (e) => { const r = kept[e.target.parentNode.dataset.id]; r.done = e.target.type === "checkbox" ? e.target.checked : r.done; if (e.target.name === "note") r.note = e.target.value; draw(); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) { if (!${keep} && e.target.id !== "turn") kept[1].note = ""; draw(); if (e.target.id === "turn") main.prepend(main.children[1]); } }); draw();</script></html>`;
+    const tried = (keep: boolean) => {
+      const root = garden(), file = join(root, "src", "node", "server.ts");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page(keep))});`));
+      return probeApp({ root, env: ENV });
+    };
+    expect(await tried(true)).toEqual([]);
+    expect(await tried(false)).toEqual(['/: a click on "Next" empties what was typed in input[name="note"]']);
+  }, 120_000);
+
+  live("types a number as someone would, so that a page that saves it gives the same one back", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let w = "3.3"; const draw = () => { document.querySelector("main").innerHTML = '<input id="w" aria-label="w" type="number" step=".1" min=".2" value="' + w + '"><button>Next</button>'; };
+document.addEventListener("change", (e) => { w = String(Math.round(e.target.value * 100) / 100); draw(); });
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual([]);
+  }, 120_000);
+
+  live("still names a field with an id when what is around it changes at each drawing", async () => {
+    const root = garden(), file = join(root, "src", "node", "server.ts");
+    const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>
+let n = 0; const draw = () => { n++; document.querySelector("main").innerHTML = '<div id="w' + n + '"><form data-rev="' + n + '"><input id="note" aria-label="note"><button type="button">Next</button></form></div>'; };
+document.addEventListener("click", (e) => { if (e.target.closest("button")) draw(); }); draw();</script></html>`;
+    writeFileSync(file, readFileSync(file, "utf8").replace(/res\.end\("<!DOCTYPE.*\);/, () => `res.end(${JSON.stringify(page)});`));
+    expect(await probeApp({ root, env: ENV })).toEqual(['/: a click on "Next" empties what was typed in #note']);
   }, 120_000);
 
   live("never passes over a page it could not try", async () => {
