@@ -15,7 +15,7 @@ import { setHsts, setSecurityHeaders, type HeaderOptions } from "./headers.ts";
 import { rateLimit, type RateLimitOptions } from "./limit.ts";
 import { FOREIGN_WRITE, writeAllowed } from "./writes.ts";
 
-export { clientAddress, isLoopback, peerAddress, rateLimit, type RateLimitOptions } from "./limit.ts";
+export { clientAddress, clientBlock, isLoopback, peerAddress, rateLimit, type RateLimitOptions } from "./limit.ts";
 export { FOREIGN_WRITE, writeAllowed } from "./writes.ts";
 export { BODY_MAX, TOO_LARGE } from "./body.ts";
 

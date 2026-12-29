@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
-import { filesUnder, HAS_FILE_MODES, PYTHON, readsThatWrite, tryLink, unportable, watchWrites } from "../src/testing.ts";
+import { filesUnder, HAS_FILE_MODES, PYTHON, reachGaps, type Reach, readsThatWrite, tryLink, unportable, watchWrites } from "../src/testing.ts";
 
 describe("the reads that write", () => {
   it("names each one with its statements, and leaves the others and the writes out", async () => {
@@ -25,6 +25,58 @@ describe("the reads that write", () => {
     const out = await readsThatWrite(app, watch, (path) => { asked.push(path); return app.request(path.replace(":id", "7")); });
     expect(asked).toEqual(["/api/list", "/api/recent", "/api/open/:id"]);
     expect(out).toEqual({ "/api/open/:id": ["INSERT INTO seen (n) VALUES (?)", "DELETE FROM seen WHERE id < 0", "WITH r AS (SELECT 1) UPDATE seen SET n = n RETURNING n"] });
+  });
+});
+
+describe("who reaches what", () => {
+  // Two gardens. ada holds the first and its shop, bo works in its shop, cy holds the second.
+  const PEOPLE = ["ada", "bo", "cy"], GARDENS: Record<string, string[]> = { "1": ["ada"], "2": ["cy"] };
+  const garden = (guarded = true) => {
+    const app = new Hono();
+    app.use("/api/*", async (_, next) => next());
+    app.use("/api/gardens/:id", async (_, next) => next());
+    app.get("/api/gardens", (c) => c.json(Object.keys(GARDENS).filter((id) => !guarded || GARDENS[id]!.includes(c.req.header("who")!)).map((id) => `garden-${id}`)));
+    app.get("/api/gardens/:id", (c) => (GARDENS[c.req.param("id")]?.includes(c.req.header("who")!) ? c.json({}) : c.json({}, 404)));
+    // May bo do this at all? Yes. In that garden? The unguarded one does not ask.
+    app.post("/api/gardens/:id/people", (c) => (!guarded || GARDENS[c.req.param("id")]!.includes(c.req.header("who")!) ? c.json({}) : c.json({}, 403)));
+    return app;
+  };
+  const EXPECTED: Reach = { "GET /api/gardens": PEOPLE, "GET /api/gardens/:id": ["ada"], "POST /api/gardens/:id/people": ["ada"] };
+  const gaps = (app: Hono, expected = EXPECTED, people = PEOPLE) =>
+    reachGaps(app, people, expected, (who, method, path) => app.request(path.replace(":id", "1"), { method, headers: { who } }), (who) => (who === "ada" ? ["garden-2"] : who === "bo" ? ["garden-1", "garden-2"] : ["garden-1"]));
+
+  it("says nothing when each person reaches what is theirs, a middleware being no route", async () => {
+    expect(await gaps(garden())).toEqual([]);
+  });
+
+  it("names who gets in, and what a list shows to the wrong person", async () => {
+    expect(await gaps(garden(false))).toEqual([
+      "GET /api/gardens: ada reads « garden-2 »",
+      "GET /api/gardens: bo reads « garden-1 »",
+      "GET /api/gardens: bo reads « garden-2 »",
+      "GET /api/gardens: cy reads « garden-1 »",
+      "POST /api/gardens/:id/people: bo gets in",
+      "POST /api/gardens/:id/people: cy gets in",
+    ]);
+  });
+
+  it("names a route nobody spoke of, one mounted for all methods too, and what is no longer there", async () => {
+    const app = garden();
+    app.delete("/api/gardens/:id", (c) => c.json({}));
+    app.all("/api/export", (c) => c.json({}));
+    expect(await gaps(app, { ...EXPECTED, "GET /api/old": ["ada", "dan"] })).toEqual([
+      "DELETE /api/gardens/:id: nobody said who may",
+      "ALL /api/export: nobody said who may",
+      "GET /api/old: no such route",
+      "GET /api/old: nobody is called dan",
+    ]);
+  });
+
+  it("names a person kept out who should not be, and an error given for a refusal", async () => {
+    const app = new Hono();
+    app.onError((_, c) => c.json({}, 500));
+    app.post("/api/seeds", (c) => { if (c.req.header("who") === "cy") throw new Error("no garden"); return c.json({}, 400); });
+    expect(await gaps(app, { "POST /api/seeds": ["ada"] })).toEqual(["POST /api/seeds: ada is kept out (400)", "POST /api/seeds: an error for cy, not a refusal (500)"]);
   });
 });
 
