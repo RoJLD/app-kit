@@ -273,3 +273,24 @@ it("shows its owner who came in and what was refused, when it keeps the trace", 
   expect(events[1]).toMatchObject({ kind: "sign-in" });
   expect((await read(bo)).status).toBe(403);
 });
+
+describe("two apps at one name, each on its port", () => {
+  // A device keeps one passkey for a name and a handle: the same handle in both would erase the first app's.
+  it("the owner's passkeys have a handle and a title of their own in each", async () => {
+    const asked = await Promise.all(
+      ["garden", "pantry"].map(async (cookie) => {
+        const g = garden({ cookie, name: cookie });
+        await g.opening.store.open("private", OUT, "Alice");
+        const inside = new Headers({ host: new URL(OUT).host, origin: OUT, "x-forwarded-for": "203.0.113.7" });
+        const post = (path: string, body: unknown) => g.server.fetch(new Request(`${HERE}${path}`, { method: "POST", headers: inside, body: JSON.stringify(body) }));
+        const entered = await post("/auth/key", { key: await g.opening.store.ownerKey() });
+        inside.set("cookie", entered.headers.getSetCookie()[0]!.split(";")[0]!);
+        return (await (await post("/auth/register/options", {})).json()) as { rp: { id: string }; user: { id: string; name: string; displayName: string } };
+      }),
+    );
+    expect(asked[0]!.rp.id).toBe(asked[1]!.rp.id);
+    expect(asked[0]!.user.id).not.toBe(asked[1]!.user.id);
+    expect(asked.map((a) => a.user.name)).toEqual(["Alice (garden)", "Alice (pantry)"]);
+    expect(asked[0]!.user.displayName).toBe("Alice");
+  });
+});

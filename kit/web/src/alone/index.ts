@@ -7,7 +7,7 @@
 //   node tools/app.mjs update [--apply [--expect <commit>]]
 //   node tools/app.mjs uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply]
 //   node tools/app.mjs link --hub <hub folder> [--apply] | unlink [--apply]
-//   node tools/app.mjs access [me | private | internet | key] [--at <https address>] [--name <your name>] [--apply]
+//   node tools/app.mjs access [me | phone | private | internet | key] [--at <https address>] [--name <your name>] [--apply]
 //
 // Exit 0 done, 1 failed, 2 refused with nothing changed (the lifecycle contract's codes).
 import { spawn } from "node:child_process";
@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { execFile, type Exec } from "../ai/node.ts";
 import { OpeningRefused } from "../opening/state.ts";
-import { access, accessLine, ownerKeyOf } from "./access.ts";
+import { access, accessLine, ownerKeyOf, withdraw } from "./access.ts";
 import { apartOf, isPackage, putApart } from "./apart.ts";
 import { readConfig, readLink, Refused, writeLink, type AloneConfig } from "./config.ts";
 import { closeCopies, copiesOf, copyFolder, copyStore, dailyCopy, folderCopiesOf, proveCopy, readMarks } from "./copies.ts";
@@ -26,6 +26,7 @@ import { closeData } from "./private.ts";
 import { copyFromPlace, firstStart, place, readPlace, restore, type PlaceContext } from "./place.ts";
 import { beginAsked, endAsked, faultOf, VersionMoved } from "./progress.ts";
 import { Hub, sameFolder } from "./hub.ts";
+import { Tailscale, type Resolve } from "./tailscale.ts";
 import { answering, ownProcess, startedFrom, startServer, stopServer } from "./server.ts";
 import { sayChoice } from "./signed.ts";
 import { applyUpdate, planUpdate, readJournal, recover } from "./update.ts";
@@ -40,11 +41,13 @@ export interface AloneOptions {
   /** Shows a failure to someone who clicked an icon (--icon): a message box under Windows. */
   alert?: (text: string) => void;
   waitMs?: number;
+  /** The addresses a name leads to: the system's own answer by default. */
+  resolve?: Resolve;
   /** How long a new address on the internet is waited for: a minute by default. */
   addressWaitMs?: number;
 }
 
-const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|private|internet|key] [--at <https address>] [--name <your name>] [--apply]";
+const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|phone|private|internet|key] [--at <https address>] [--name <your name>] [--apply]";
 
 /* v8 ignore start: real windows, opened by hand only */
 function showPage(url: string): void {
@@ -63,7 +66,7 @@ function alertBox(text: string): void {
 
 /** Runs one command for the app in root; answers its exit code. */
 export async function runAlone(root: string, argv: readonly string[], options: AloneOptions = {}): Promise<number> {
-  const { exec = execFile, platform = process.platform, say = console.log, show = showPage, alert = alertBox, waitMs, addressWaitMs } = options;
+  const { exec = execFile, platform = process.platform, say = console.log, show = showPage, alert = alertBox, waitMs, addressWaitMs, resolve: resolveName } = options;
   let icon = false;
   // An update the app's page asked for: the page reads how it ended (./progress.ts).
   let asked: AloneConfig | null = null;
@@ -92,7 +95,7 @@ export async function runAlone(root: string, argv: readonly string[], options: A
     }
     const link = readLink(root);
     const ctx: Context = {
-      cfg, exec, platform, show, say: (l) => say(`${cfg.app}: ${l}`), waitMs, addressWaitMs,
+      cfg, exec, platform, show, say: (l) => say(`${cfg.app}: ${l}`), waitMs, addressWaitMs, resolveName,
       hub: link ? new Hub(link, exec, platform) : null,
       apply: v.apply === true, window: v["no-window"] !== true, hubFolder: v.hub, machine: v.machine, what: positionals[1], at: v.at, name: v.name,
       from: v.from, daily: v.daily === true, erase: v["erase-everywhere"] ?? v["erase-data"], everywhere: v["erase-everywhere"] !== undefined, rehearse: v.rehearse === true, expect: v.expect, gone: v.gone === true,
@@ -145,6 +148,7 @@ interface Context {
   show: (url: string) => void;
   say: (line: string) => void;
   waitMs: number | undefined;
+  resolveName: Resolve | undefined;
   addressWaitMs: number | undefined;
   apply: boolean;
   window: boolean;
@@ -241,21 +245,28 @@ const commands: Record<string, (c: Context) => Promise<void>> = {
     if (!existsSync(cfg.store)) for (const k of keptData(cfg.app)) say(`data kept when the app was taken off: restore "${k}"`);
   },
 
-  async access({ cfg, say, what, at, name, apply }) {
+  async access({ cfg, exec, platform, resolveName, say, what, at, name, apply }) {
     const { place: where, origin } = readPlace(cfg);
     if (where !== "here") throw new Refused(`the app lives at ${origin}: who comes in is set on its page there`);
-    await access(cfg, { what, origin: at, name, apply }, say);
+    await access(cfg, { what, origin: at, name, apply }, new Tailscale(cfg, exec, platform, resolveName), say);
+    if (what === "phone" && apply && (await answering(cfg)) !== "app") say("the app is stopped: start it (node tools/app.mjs open), then use the link");
   },
 
   async place(c) {
-    const { cfg, say, what, at, name, apply, from, rehearse, gone } = c;
-    if (what !== "network") return place(placeOf(c), { what, at, name, from, gone, rehearse });
+    const { cfg, exec, platform, resolveName, say, what, at, name, apply, from, rehearse, gone } = c;
+    const tailscale = new Tailscale(cfg, exec, platform, resolveName);
+    if (what !== "network") {
+      const { place: before } = readPlace(cfg);
+      await place(placeOf(c), { what, at, name, from, gone, rehearse });
+      if (before === "here" && readPlace(cfg).place !== "here") await withdraw(tailscale, say);
+      return;
+    }
     // The app stays here: only who reaches it changes.
     const now = readPlace(cfg);
     if (now.place !== "here") throw new Refused(`the app lives at ${now.origin}: bring it back first (place here)`);
     if (rehearse) throw new Refused("--rehearse is for cloudflare alone");
     await firstStart(placeOf(c));
-    await access(cfg, { what: "private", origin: at, name, apply }, say);
+    await access(cfg, { what: "private", origin: at, name, apply }, tailscale, say);
   },
 
   async restore(c) {
@@ -334,7 +345,7 @@ const commands: Record<string, (c: Context) => Promise<void>> = {
     const { place: where, origin } = readPlace(cfg);
     if (where !== "here") throw new Refused(`the app lives at ${origin}: place here --apply first, or its way back goes with this folder`);
     const everywhere = c.everywhere && erase === cfg.app ? await placesOf(cfg, c.hub) : null;
-    await uninstall({ cfg, exec, platform, say, apply, erase, everywhere, stop: () => stopAll(c), unlink: c.hub ? () => commands.unlink!(c) : null });
+    await uninstall({ cfg, exec, platform, say, apply, erase, everywhere, tailscale: new Tailscale(cfg, exec, platform, c.resolveName), stop: () => stopAll(c), unlink: c.hub ? () => commands.unlink!(c) : null });
   },
 
   async link(c) {
