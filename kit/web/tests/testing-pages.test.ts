@@ -303,6 +303,14 @@ main.onclick = async (e) => { if (!e.target.closest("button")) return; ${first} 
     expect([said, left, kept, reloaded]).toEqual([lost, lost, [], lost]);
   }, 300_000);
 
+  live("sees a field emptied at the click, though the answer comes before the pass has waited for it and the page then draws something else", async () => {
+    const page = (then: string) => `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name"><button>Go</button>'; }; draw();
+main.onclick = async (e) => { if (!e.target.closest("button")) return; draw(); await fetch("/plants", { method: "POST", body: "{}" }); ${then} };`;
+    const tried = (then: string) => probeApp({ root: answering(page(then), 1500), env: ENV });
+    const lost = ['/: a click on "Go" empties what was typed in #name'];
+    expect(await Promise.all([tried('main.textContent = "Saved";'), tried('location.href = "/plants";')])).toEqual([lost, lost]);
+  }, 300_000);
+
   it("waits in the page's own time: a page that a busy machine has not run yet is not taken for one that is done", async () => {
     // Each reading takes longer than the pass waits for a page to draw, and this page empties its field two turns after the answer.
     const field = { name: "#name", type: "text", was: "", v: "typed" }, sent: { body: string; ok: boolean; done: boolean }[] = [];

@@ -434,7 +434,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
           await sleep(50);
         }
       };
-      const click = async () => {
+      const click = async (during: () => Promise<unknown>) => {
         await rest();
         asked = false;
         from = await ev(`(${MARK} = true, location.origin + location.pathname)`);
@@ -445,7 +445,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await s("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await s("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await sleep(opts.clickMs);
-        for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 3000;) await sleep(50);
+        for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 3000;) { await during(); await sleep(50); }
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };

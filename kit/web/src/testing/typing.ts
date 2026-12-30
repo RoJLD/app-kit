@@ -44,7 +44,8 @@ interface Pass {
   rest: () => Promise<unknown>;
   /** After a click: "same" document, "again" (this page loaded anew, ready), "left" (another page), "asked" (left after a beforeunload question). */
   where: () => Promise<"same" | "again" | "left" | "asked">;
-  click: () => Promise<boolean>;
+  /** The click, and what it set going. during: called again and again while a request the click sent has no answer. */
+  click: (during: () => Promise<unknown>) => Promise<boolean>;
   sent: (Sent & { done?: boolean })[];
   /** Whether the page is loading another document, itself included. */
   loading?: () => boolean;
@@ -212,10 +213,7 @@ export async function typingPass({ ev, load, rest, where, click, sent, loading =
       for (const name of at.emptied) byTyping.add(name);
       if (!at.found || !at.typed.length) { untried.push(b.text); continue; }
       sent.length = 0;
-      if (!(await click())) { out.skipped.push(b.text); untried.push(b.text); continue; }
-      out.clicked++;
-      let now = await where();
-      if (now === "left" || now === "asked") continue;
+      let now: Awaited<ReturnType<Pass["where"]>> = "same";
       // Seen emptied once, a field stays so until it holds something again on the screen, or an accepted request carried it:
       // one that is only gone for a moment (a page that says « Loading… », or that loads again) was not given back.
       const emptied = new Map<string, Filled>();
@@ -230,6 +228,11 @@ export async function typingPass({ ev, load, rest, where, click, sent, loading =
         bridged = back?.bridged ?? bridged;
         return lostOf([...emptied.values()], [...sent, ...bridged]);
       };
+      // Looked at while the answer is awaited: once it is there, the page may draw something else, or go to another one.
+      if (!(await click(look))) { out.skipped.push(b.text); untried.push(b.text); continue; }
+      out.clicked++;
+      now = await where();
+      if (now === "asked" || (now === "left" && !emptied.size)) continue;
       const waiting = () => sent.some((q) => q.done === false);
       const here = () => now === "same" || now === "again"; // eslint-disable-line @typescript-eslint/no-unnecessary-condition
       const t0 = Date.now(), over = t0 + Math.min(waitMs, answerMs / 3);
