@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Makes an app from the kit, or brings the kit's shared code into an app it made. Node's own modules only: it runs
+// Makes an app from the kit, or brings the kit's shared code into an app it made. Node's own modules and the kit's: it runs
 // before anything is installed, on Windows, macOS and Linux.
 //
-//   node create.mjs <id> [folder] [--name "My app"] [--port 8820] [--template web|service]
+//   node create.mjs <id> [folder] [--name "My app"] [--port 8820] [--template web|service] [--colour "#b4532a"]
 //   node create.mjs --update <app folder>
 //
 // It writes only in the folder it is given, which must be empty or not there yet. It asks nothing of the network.
@@ -12,13 +12,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { dress, lookOf, LookRefused } from "./kit/web/src/look/look.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KIT = join(HERE, "kit");
 const VENDOR = "vendor/hub-web-kit";
 const STAMP = "hub-web-kit.stamp.json";
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const USAGE = 'node create.mjs <id> [folder] [--name "My app"] [--port 8820] [--template web|service]\n       node create.mjs --update <app folder>';
+const USAGE = 'node create.mjs <id> [folder] [--name "My app"] [--port 8820] [--template web|service] [--colour "#b4532a"]\n       node create.mjs --update <app folder>';
 
 export class Refused extends Error {}
 
@@ -89,12 +90,16 @@ own licence is yours to choose: \`package.json\` says \`UNLICENSED\` until then.
 const IGNORED = ["node_modules/", "data/", "dist/", "coverage/", "reports/", ".wrangler/", ".dev.vars", ".env", ".env.*"];
 
 /** Writes a new app; answers its folder. */
-export function createApp({ id, folder, name = id, port = 8820, template = "web" }) {
+export function createApp({ id, folder, name = id, port = 8820, template = "web", colour }) {
   if (!ID.test(id ?? "")) throw new Refused("the id is lowercase letters, digits and single dashes, a letter first: my-garden");
   if (!["web", "service"].includes(template)) throw new Refused("--template is web or service");
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Refused("--port is a whole number from 1024 to 65535");
   // The name goes as it is into HTML, JSON, TypeScript and PowerShell.
   if (!name.trim() || name.length > 60 || /["'`<>&\\{}$\p{Cc}]/u.test(name)) throw new Refused("the name is 1 to 60 characters, without quotes, < > & \\ { } or $");
+  if (colour !== undefined) {
+    if (template !== "web") throw new Refused("--colour is for an app with a page");
+    try { lookOf(colour); } catch (e) { throw e instanceof LookRefused ? new Refused(`--colour is a #rrggbb colour that is not a grey: ${colour}`) : e; }
+  }
   const root = resolve(folder ?? id);
   if (existsSync(root) && (!statSync(root).isDirectory() || readdirSync(root).some((n) => n !== ".git"))) throw new Refused(`${root} is there already and is not empty: nothing written`);
 
@@ -118,6 +123,8 @@ export function createApp({ id, folder, name = id, port = 8820, template = "web"
   put(root, ".gitattributes", "* text=auto eol=lf\n");
   put(root, "README.md", README({ id, name, port, web: template === "web" }));
   writeShared(root, sharedCode());
+  // Its colours before its icons, which take them: a new app never looks like the one before.
+  if (template === "web") dress(root, colour === undefined ? { auto: true } : { colour });
   const icons = join(root, "tools", "make-icons.mjs");
   // By its real path, as Node names a script: reached through a link (macOS's temporary folders), it would do nothing.
   if (existsSync(icons)) execFileSync(process.execPath, [realpathSync(icons)], { stdio: "ignore" });
@@ -143,21 +150,21 @@ export function updateApp(folder) {
 function main(argv) {
   let args;
   try {
-    args = parseArgs({ args: argv, allowPositionals: true, options: { name: { type: "string" }, port: { type: "string" }, template: { type: "string" }, update: { type: "string" }, help: { type: "boolean", short: "h" } } });
+    args = parseArgs({ args: argv, allowPositionals: true, options: { name: { type: "string" }, port: { type: "string" }, template: { type: "string" }, colour: { type: "string" }, update: { type: "string" }, help: { type: "boolean", short: "h" } } });
   } catch (e) {
     throw new Refused(`${e.message}\nusage: ${USAGE}`);
   }
   const { values: v, positionals: [id, folder, ...more] } = args;
   if (v.help) return console.log(`usage: ${USAGE}`);
   if (v.update !== undefined) {
-    if (id !== undefined || v.name || v.port || v.template) throw new Refused(`--update takes one folder and nothing else\nusage: ${USAGE}`);
+    if (id !== undefined || v.name || v.port || v.template || v.colour) throw new Refused(`--update takes one folder and nothing else\nusage: ${USAGE}`);
     const { root, from, to } = updateApp(v.update);
     console.log(`${root}: the shared code went from ${from} to ${to}.\nNext, in that folder: pnpm install, pnpm test. Then read « What an update can ask of the app » in ${VENDOR}/README.md.`);
     return;
   }
   if (!id || more.length) throw new Refused(`usage: ${USAGE}`);
   const port = v.port === undefined ? 8820 : Number(v.port);
-  const root = createApp({ id, folder, port, ...(v.name === undefined ? {} : { name: v.name }), ...(v.template === undefined ? {} : { template: v.template }) });
+  const root = createApp({ id, folder, port, ...(v.name === undefined ? {} : { name: v.name }), ...(v.template === undefined ? {} : { template: v.template }), ...(v.colour === undefined ? {} : { colour: v.colour }) });
   console.log(`${root} is ready. Next:\n\n  cd ${JSON.stringify(root)}\n  pnpm install\n  pnpm start\n\nThen open http://127.0.0.1:${port}/${v.template === "service" ? "api/health" : ""}`);
 }
 
