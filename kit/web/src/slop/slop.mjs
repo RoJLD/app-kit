@@ -14,6 +14,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { wears } from "../look/look.mjs";
 
 /** @typedef {{ at: number, text: string }} Text */
 /** @typedef {{ rule: string, sure: boolean, line: number, text: string, says: string }} Finding */
@@ -250,6 +251,31 @@ function* walk(dir, top = false) {
 }
 
 /**
+ * A page on the kit's colours (it loads ui/tokens.css) that gave itself none: it looks like every other new app, grey and
+ * blue, black by night. Read in the app's own styles, wherever they are.
+ * @param {string} root @param {string[]} tops @returns {(Finding & { file: string })[]}
+ */
+function lookFaults(root, tops) {
+  let page = null, css = "";
+  for (const top of tops.length ? tops.filter((t) => t !== "src") : ["."]) {
+    for (const path of walk(join(root, top), top === ".")) {
+      if (!/\.(?:html?|css)$/.test(path)) continue;
+      const src = readFileSync(path, "utf8");
+      css += `${src}\n`;
+      /** @type {RegExpExecArray | null} */
+      const link = page ? null : /<link\b[^>]*\bui\/tokens\.css[^>]*>/i.exec(src.replace(/<!--[\s\S]*?-->/g, blank));
+      if (link) page = { file: relative(root, path).replaceAll("\\", "/"), line: src.slice(0, link.index).split("\n").length, text: link[0] };
+    }
+  }
+  if (!page) return [];
+  const now = wears(css);
+  if (!now.own) return [{ ...page, rule: "sans-couleur", sure: true, says: "L'app porte le bleu et le gris du kit, comme toute app neuve : donne-lui une couleur de son sujet (pnpm look --colour \"#b4532a\")." }];
+  if (now.drawn) return [{ ...page, rule: "couleur-tiree", sure: false, says: "Les couleurs viennent du nom de l'app : choisis-en une de son sujet (pnpm look --colour \"#b4532a\")." }];
+  if (!now.ground) return [{ ...page, rule: "fond-du-kit", sure: false, says: "Seul l'accent est à l'app : le fond, les panneaux et la barre sont les gris du kit, noirs la nuit." }];
+  return [];
+}
+
+/**
  * The whole app: the pages (web/ or public/) by every rule; the server (src/) by the three about its messages,
  * which reach the screen too: its long texts are mostly instructions to an AI.
  * @param {string} root
@@ -290,6 +316,7 @@ export function checkApp(root) {
     const few = vous.length <= tu.length ? vous : tu, other = few === vous ? "tu" : "vous";
     for (const r of few) found.push({ ...r, rule: "tu-vous", sure: true, says: `Le reste de l'app dit « ${other} ».` });
   }
+  found.push(...lookFaults(root, tops));
   const seen = new Set();
   return found.filter((f) => {
     const key = [f.rule, f.file, f.line, f.text].join("\n");

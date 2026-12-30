@@ -16,3 +16,7 @@ its source available. Only the page's accessibility check loads it.
 
 What `pnpm install` downloads (Hono, tsx, esbuild, Vitest, TypeScript and the rest) is not in this repository:
 `pnpm licenses list` in an app lists their licences.
+
+One more is in the shared code. `kit/web/src/client/characters-data.js` is made from the character of BoneDry, by wrong-nebula,
+under the MIT licence: its body, its bones and two of its movements, packed. `characters-LICENSE.txt` is beside it and goes with
+it into every app.

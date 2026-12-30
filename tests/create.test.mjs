@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createApp, Refused, updateApp } from "../create.mjs";
-import { followGuide } from "../example.mjs";
+import { followGuide, makeGarden } from "../example.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const work = mkdtempSync(join(tmpdir(), "app-kit-"));
@@ -40,6 +40,27 @@ test("a new app has its name everywhere, its licence to choose, and the kit's li
   assert.ok(existsSync(join(root, "web/icons/icon-512.png")));
 });
 
+test("a new app has colours of its own, from its id or from the one given", () => {
+  const drawn = createApp({ id: "tiny-look", folder: join(work, "look") });
+  assert.doesNotMatch(textOf(drawn, "web/look.css"), /#1b64be/);
+  assert.match(textOf(drawn, "web/look.css"), /drawn from the app's id/);
+  const given = createApp({ id: "tiny-rust", folder: join(work, "rust"), colour: "#b4532a" });
+  assert.match(textOf(given, "web/look.css"), /--ui-accent: light-dark\(#b4532a, /);
+  const bar = JSON.parse(textOf(given, "web/manifest.webmanifest")).theme_color;
+  assert.match(textOf(given, "web/icons/icon.svg"), new RegExp(`fill="${bar}"`)); // the icons are drawn after, in the same colour
+  for (const bad of [{ colour: "red" }, { colour: "#777777" }, { colour: "#b4532a", template: "service" }]) {
+    assert.throws(() => createApp({ id: "ok", folder: join(work, "never-look"), ...bad }), Refused, JSON.stringify(bad));
+  }
+  assert.equal(existsSync(join(work, "never-look")), false);
+});
+
+test("the garden is a new app with its own page, its colours and its files kept offline", () => {
+  const root = makeGarden(join(work, "garden"));
+  assert.match(textOf(root, "web/index.html"), /class="ui-stage"/);
+  assert.deepEqual(JSON.parse(textOf(root, "web/look.json")).palettes.map((p) => p.id), ["printemps", "automne"]);
+  for (const file of ["stage.css", "stage.js"]) { assert.ok(existsSync(join(root, "ui", file))); assert.ok(textOf(root, "web/sw.js").includes(`"/ui/${file}"`)); }
+});
+
 test("an app is made whole through a folder that is a link", () => {
   mkdirSync(join(work, "real"));
   symlinkSync(join(work, "real"), join(work, "link"), "junction");
@@ -52,6 +73,8 @@ test("an app is made whole through a folder that is a link", () => {
 test("a service has no page", () => {
   const root = createApp({ id: "tiny-service", folder: join(work, "service"), template: "service" });
   assert.deepEqual(["web", "ui", "devkit", "migrations"].filter((d) => existsSync(join(root, d))), []);
+  // The tests that read a page or its look: they would fail wherever there is a browser.
+  assert.deepEqual(["pages", "states"].filter((t) => existsSync(join(root, "tests", `${t}.test.ts`))), []);
   assert.ok(existsSync(join(root, "src/node/server.ts")));
 });
 

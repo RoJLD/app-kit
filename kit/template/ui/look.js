@@ -14,6 +14,8 @@
    - hubui.look.setTheme('light' | 'dark' | 'auto'), setPalette(id | 'auto'), theme(), palette(); the devkit's
      hubKit.setTheme and setPalette are the same. Each change is told on the document, hubkit:theme and hubkit:palette.
    - hubui.look.mount(el): the setting itself, a button per palette (when there are two or more) and day, night, auto.
+   - hubui.look.follow(id): the palette of what the page shows (a place, a season, a record), worn while the reader chose
+     none (kit 0.98.0). data-follow on the script adds that choice to the setting, « Selon le contenu »: 'auto'.
    Every word is written with textContent. */
 (function (root) {
   "use strict";
@@ -26,12 +28,14 @@
   var YEAR = 31536000;
 
   look.version = "1";
+  var follows = !!me && me.dataset.follow !== undefined, followed = "";
   look.id = me && ID.test(me.dataset.look || "") ? me.dataset.look : "";
   var listAttr = (me && me.dataset.list) || "/look.json";
   // The list is one of the app's own files: a same-origin path, never another host.
   var LIST = /^\/(?!\/)[A-Za-z0-9/_.-]*$/.test(listAttr) ? listAttr : null;
   look.text = Object.assign({
     palette: "Couleurs",
+    follow: "Selon le contenu",
     theme: "Jour ou nuit",
     auto: "Auto",
     light: "Jour",
@@ -93,8 +97,10 @@
   /** The palette's id; '' before the list is read when nothing was chosen (the first one). */
   look.palette = function () {
     var p = keptPalette();
-    if (!list) return p || "";
-    for (var i = 0; i < list.palettes.length; i++) if (list.palettes[i].id === p) return p;
+    if (!list) return p || followed;
+    var known = function (id) { return list.palettes.some(function (x) { return x.id === id; }); };
+    if (p && known(p)) return p;
+    if (followed && known(followed)) return followed;
     return list.palettes.length ? list.palettes[0].id : "";
   };
   function tell(type, detail) { doc.dispatchEvent(new root.CustomEvent(type, { detail: detail })); }
@@ -124,6 +130,13 @@
   }
 
   look.setTheme = function (t) { save("theme", t === "light" || t === "dark" ? t : "auto"); wear(); };
+  /** The palette of what is shown; '' for none. Never kept: the reader's own choice, when there is one, wins. */
+  look.follow = function (id) {
+    if (id && (id === "auto" || !ID.test(String(id)))) return false;
+    followed = id ? String(id) : "";
+    wear();
+    return true;
+  };
   look.setPalette = function (id) {
     if (!look.id) return false;
     if (id !== "auto" && !ID.test(String(id))) return false;
@@ -200,10 +213,10 @@
     return look.list().then(function (got) {
       var box = make("div", "ui-look"), rows = [];
       if (got && got.palettes.length > 1) {
-        var pal = choices(look.text.palette, got.palettes.map(function (p) { return { id: p.id, name: p.name, swatch: true }; }), look.setPalette);
+        var pal = choices(look.text.palette, (follows ? [{ id: "auto", name: look.text.follow }] : []).concat(got.palettes.map(function (p) { return { id: p.id, name: p.name, swatch: true }; })), look.setPalette);
         box.appendChild(make("p", "ui-look-label", look.text.palette));
         box.appendChild(pal.box);
-        rows.push(function () { pal.show(look.palette()); });
+        rows.push(function () { pal.show(follows && !got.palettes.some(function (p) { return p.id === keptPalette(); }) ? "auto" : look.palette()); });
       }
       var day = choices(look.text.theme, ["auto", "light", "dark"].map(function (t) { return { id: t, name: look.text[t] }; }), look.setTheme);
       box.appendChild(make("p", "ui-look-label", look.text.theme));

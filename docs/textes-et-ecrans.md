@@ -31,6 +31,7 @@ Une app faite avant cette commande l'ajoute à son `package.json` :
 | `enthousiasme` : le résultat, sans félicitations | Super, c'est enregistré ! | Enregistré |
 | `emoji` : ni à la place d'un mot, ni d'une icône | 📄 Voir la lettre | Voir la lettre |
 | `titre-degrade`, `degrade-violet` | un titre en dégradé indigo et rose | une couleur de l'app |
+| `sans-couleur` : une app a ses couleurs | le bleu et le gris du kit, noirs la nuit | `pnpm look --colour "#b4532a"`, une couleur de son sujet |
 
 Pour les nombres, le kit a `hubui.count(n, "session")` : « 1 session », « 3 sessions ».
 
@@ -48,6 +49,8 @@ Ces signes sont souvent justes. Le contrôle les montre avec `--all` et ne fait 
 - `phrase` : plus de 35 mots. Coupe.
 - `contraste` : « X, pas Y ». À garder si quelqu'un peut vraiment confondre (« Brouillon, pas une facture »). Sinon, garde X.
 - `pas-seulement` : « pas seulement X, mais Y ». Garde Y.
+- `couleur-tiree` : les couleurs viennent du nom de l'app. Elles la distinguent, sans rien dire d'elle : choisis-en une.
+- `fond-du-kit` : seul l'accent est à l'app. Le fond, les panneaux et la barre sont encore les gris du kit.
 - `verre`, `surtitre` : flou derrière un panneau, petites capitales espacées. À garder s'ils servent à lire.
 
 ### Une exception
@@ -88,6 +91,40 @@ Pour chaque écran :
 
 Interdire les signes connus ne suffit pas : on retombe sur le modèle suivant. Pars d'un écran de l'app déjà réussi, puis écris
 le nouveau à côté.
+
+## Les couleurs d'une app
+
+Une app neuve reçoit des couleurs tirées de son nom : fond, panneaux, barre du haut, accent et icône, le jour et la nuit. Deux
+apps ne se ressemblent donc presque jamais, mais personne n'a choisi. Prends une couleur dans ce dont l'app parle (la terre d'un
+potager, la rouille d'un atelier, le sol de Mars) et donne-la :
+
+```
+pnpm look --colour "#b4532a"   # toute la palette, chaque texte lisible sur son fond
+pnpm icons                     # l'icône, de la même couleur
+```
+
+Monte ensuite `VERSION` dans `web/sw.js`. Les couleurs font qu'on reconnaît l'app. Ce qu'elle a d'à elle (ses dessins, ses mots,
+ce que montre son premier écran) reste à faire : le contrôle ne le voit pas.
+
+## Un écran dont le contenu remplit la fenêtre
+
+Une carte, un plan, une vue 3D ou une photo perd sa force dans un cadre, à côté d'un long panneau gris. Le kit a une mise en page
+où le contenu est la page. Le reste flotte dessus. `node example.mjs ../potager --full-window` fait un potager qui s'en sert.
+
+| Pièce | Ce qu'elle fait |
+|---|---|
+| `ui-stage`, `ui-stage-view` | le contenu va d'un bord à l'autre ; sur un téléphone, il prend le haut et le détail vient dessous |
+| `ui-stage-plate`, `ui-stage-dock` | le nom en haut, les quelques commandes toujours utiles en bas |
+| `ui-stage-sheet`, `ui-parts` | le détail dans une feuille, et un raccourci par partie à la place d'un panneau à faire défiler |
+| `ui-portraits`, `hubui.portrait` | des listes où l'on reconnaît chaque chose à son image, ou à son initiale en attendant |
+| `hubui.look.follow(palette)` | les couleurs suivent ce qu'on montre : une saison, un lieu. La personne peut en choisir d'autres, et son choix gagne |
+| `hubui.stage(change)` | ce qui reste visible du contenu, pour centrer un dessin ou une caméra dedans |
+
+Les pièces sont dans `ui/stage.css` et `ui/stage.js`, à charger après `ui/base.css` et à ajouter au `SHELL` de `web/sw.js`. Une app
+faite avant copie ces deux fichiers et `ui/look.js`.
+
+Ce n'est pas la mise en page de toutes les apps. Une liste de courses ou un budget n'ont rien à mettre en plein écran : garde la page
+simple, avec `ui-portraits` si ses choses ont un visage. Cinq raccourcis au plus, sinon on ne les lit plus.
 
 ## Quand s'en servir
 

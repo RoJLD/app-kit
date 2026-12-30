@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potager</title>
+<meta name="theme-color" content="#235b1f">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<script src="/ui/look.js" data-look="potager" data-follow></script>
+<link rel="stylesheet" href="/ui/tokens.css">
+<link rel="stylesheet" href="/ui/base.css">
+<link rel="stylesheet" href="/ui/motion.css">
+<link rel="stylesheet" href="/ui/stage.css">
+<link rel="stylesheet" href="/look.css">
+</head>
+<body class="ui-stage">
+<header class="ui-stage-plate"><div><h1>Potager</h1><p id="says" role="status"></p></div></header>
+<main class="ui-stage-view"><svg id="plan" role="img" aria-label="Le plan du potager" preserveAspectRatio="xMidYMid slice"></svg></main>
+<div class="ui-stage-dock">
+  <div class="seg" id="seasons" role="group" aria-label="Saison"><button type="button" data-season="printemps" aria-pressed="true">Printemps</button><button type="button" data-season="automne" aria-pressed="false">Automne</button></div>
+</div>
+<aside class="ui-stage-sheet" aria-label="Le potager en détail">
+  <nav class="ui-parts" aria-label="Parties du panneau">
+    <a href="#t-beds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v4H4zM4 14h16v4H4z"/></svg>Planches</a>
+    <a href="#t-todo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>À faire</a>
+    <a href="#t-look"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18zM12 3a9 9 0 0 1 0 18"/></svg>Couleurs</a>
+  </nav>
+  <section aria-labelledby="t-beds"><h2 id="t-beds">Planches</h2><ul class="ui-portraits" id="beds"></ul></section>
+  <section aria-labelledby="t-todo"><h2 id="t-todo">À faire cette semaine</h2><ul id="todo"></ul></section>
+  <section aria-labelledby="t-look"><h2 id="t-look">Couleurs</h2><div id="look"></div></section>
+</aside>
+<script src="/ui/hubui.js"></script>
+<script src="/ui/stage.js"></script>
+<script src="/ui/status.js"></script>
+<script type="module" src="/app.js"></script>
+<script src="/devkit/devkit.js" data-app="potager" data-version="0.1.0"></script>
+</body>
+</html>

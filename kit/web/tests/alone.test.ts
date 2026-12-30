@@ -19,8 +19,9 @@ import { fetchKit, layKit, readKit } from "../src/alone/kit.ts";
 import { closeFolder, privateData } from "../src/alone/private.ts";
 import { ensurePython } from "../src/alone/python.ts";
 import { runSetup } from "../src/alone/setup.ts";
-import { ownProcess } from "../src/alone/server.ts";
+import { ownProcess, startServer } from "../src/alone/server.ts";
 import { certificateFolder, doorPort } from "../src/alone/certificate.ts";
+import { freePort } from "./free-port.ts";
 import { makeCertificate, putCertificate } from "./certificate.ts";
 
 // The real servers are started and stopped by this machine's own means: Windows tells a process's command line by
@@ -44,7 +45,6 @@ let work: string, root: string, port: number, lines: string[], shown: string[], 
 let hubConfig: Record<string, string>, hubBroken: string | null, pnpmFails: boolean;
 let options: AloneOptions;
 const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...a], { cwd, encoding: "utf8" }).trim();
-const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => ok(p)); }); });
 const run = (...argv: string[]) => runAlone(root, [...argv, "--port", String(port)], options);
 const says = () => lines.join("\n");
 const health = async () => (await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string; hub: string | null; copies: string | null };
@@ -195,6 +195,70 @@ describe("open, stop and status", () => {
     rmSync(join(root, "dist"), { recursive: true });
     expect(await run("open")).toBe(2);
     expect(says()).toContain("install.ps1 -Alone -Apply");
+  });
+
+  // A server that says its own number, and takes its time to answer as a real one does.
+  const slow = 'const say = process.pid; await new Promise((r) => setTimeout(r, 1200));';
+  const answers = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string }).version;
+  const recorded = () => String((JSON.parse(readFileSync(join(root, "data", "server.json"), "utf8")) as { pid: number }).pid);
+  const slowServer = () => writeFileSync(join(root, "dist", "server.js"), server("one", slow).replace('version: "one"', "version: String(say)"));
+
+  it("leaves the record of the next server when the one it was starting is killed", async () => {
+    slowServer();
+    const cfg = readConfig(root, port);
+    const first = startServer(cfg, 20_000).then(() => "started", (e: Error) => e.message);
+    await vi.waitFor(() => recorded(), { timeout: 20_000, interval: 20 });
+    process.kill(Number(recorded()));
+    const next = startServer(cfg, 20_000);
+    expect(await first).toContain("the server did not start");
+    await next;
+    expect(recorded()).toBe(await answers());
+  });
+
+  it("starts no second server beside the one that is starting, whose record stays", async () => {
+    slowServer();
+    const cfg = readConfig(root, port);
+    const [first, second] = await Promise.allSettled([startServer(cfg, 20_000), startServer(cfg, 20_000)]);
+    expect([first.status, second.status]).toEqual(["fulfilled", "rejected"]);
+    expect(recorded()).toBe(await answers());
+  });
+
+  it("shows no page of a program that takes the port while it waits its turn, and keeps the record of none", async () => {
+    mkdirSync(join(root, "data"), { recursive: true });
+    const turn = new DatabaseSync(join(root, "data", "server.lock"));
+    turn.exec("BEGIN EXCLUSIVE");
+    for (const [body, why] of [["hello", "another program uses port"], ['{"ok":true,"app":"garden"}', "started from another folder"]] as const) {
+      const opening = run("open");
+      await new Promise((r) => setTimeout(r, HERE === "win32" ? 6000 : 800)); // it has seen the port free, and waits
+      const s = await new Promise<Server>((ok) => { const made = createServer((_q, r) => r.end(body)).listen(port, "127.0.0.1", () => ok(made)); });
+      turn.exec("COMMIT");
+      expect(await opening).toBe(2);
+      expect(says()).toContain(why);
+      expect(shown).toEqual([]);
+      await new Promise<void>((ok) => { s.closeAllConnections(); s.close(() => ok()); });
+      turn.exec("BEGIN EXCLUSIVE");
+    }
+    turn.close();
+    expect(existsSync(join(root, "data", "server.json"))).toBe(false);
+  });
+
+  it("keeps the record of the server that answers when two openings meet, as an icon clicked at the end of an update", async () => {
+    slowServer();
+    expect(await Promise.all([run("open", "--no-window"), run("open", "--no-window")])).toEqual([0, 0]);
+    expect(recorded()).toBe(await answers());
+    expect(await run("open", "--no-window")).toBe(0);
+    expect(await run("stop")).toBe(0);
+    expect(await up()).toBe(false);
+  });
+
+  it("keeps the record of the next server when the one being opened is stopped", async () => {
+    slowServer();
+    const first = run("open", "--no-window");
+    await vi.waitFor(() => recorded(), { timeout: 20_000, interval: 20 });
+    expect(await run("stop")).toBe(0);
+    expect(await run("open", "--no-window")).toBe(0);
+    await first;
+    expect(recorded()).toBe(await answers());
   });
 
   it("never takes another program for its own server", async () => {

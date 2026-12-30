@@ -44,6 +44,10 @@ and the page's modules in plain JavaScript (`src/client`).
 - **From before 0.67.0, for a hub, if you want it: its own copy of the server goes.** Take `src/app.ts`,
   `src/node/server.ts`, `tools/demo.ts`, `tests/app.test.ts`, `tests/hub.test.ts` and `tests/pages.test.ts` as in
   `kit/template-hub`, put back `search: true` and your own routes, and remove `src/node/serve.ts`. Nothing changes for one that keeps it.
+- **From before 0.70.0, for an app with a page: `pnpm texts` fails while the page wears the kit's own blue and grey.** Add
+  `"look": "node vendor/hub-web-kit/src/look/look.mjs"` to the `scripts` of its `package.json`, then
+  `pnpm look --colour "#b4532a"` with a colour of its subject, `pnpm icons`, and a higher `VERSION` in `web/sw.js`. An app
+  whose `web/look.css` sets its own `--ui-accent` has nothing to do. To have the CI ask too, add the template's step `pnpm texts`.
 
 ## What it holds
 
@@ -106,6 +110,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/testing/mqtt` | since 0.46.2, for an app's tests of its bus: `FakeBroker` (and its `FakeClient`), an in-memory stand-in for the `mqtt` package: `mqtt.connect`, retained messages (an empty one clears its topic, as a broker does), the filters `+` and `#`, `down` to play a broker that is off, `send`, `state`, `route`, `log`. |
 | `@hub/web-kit/testing/push` | since 0.46.2, for an app's tests of its notifications: RFC 8291's published device keys (`RFC`), `unb64`, `subscription(endpoint, label)`, the decryption a device does and `fakePush()`, a push service that decrypts what it receives. |
 | `src/slop/slop.mjs` | since 0.55.2, a command, not an import: `pnpm texts` reads the app's pages and messages, in French first, and fails on what reads as machine-made and unread (a variable's name or a README on the screen, « 3 tâche(s) », « tu » then « vous », a hollow phrase, a violet gradient); `--all` also shows what deserves a second reading. An exception goes in the app's `slop.json`, with its reason. The rule it serves: `docs/textes-et-ecrans.md` of the kit's repository |
+| `src/look/look.mjs` | since 0.70.0, a command, not an import: `pnpm look --colour "#b4532a"` gives an app a ground, panels, a top bar and an accent of one family, by day and by night, each text at 4.5 to 1 or more, in `web/look.css`, and the same colour to the browser's bar and the icons. `--auto` draws the colour from the app's id, once, for a new app. A `look.css` written by hand is refused without `--replace`. `pnpm texts` fails on a page left in the kit's own colours, and `--all` names one whose colours nobody chose |
 | `@hub/web-kit/client/outbox` | the page's offline outbox (0.3.0, ADR-028), a browser module in plain JavaScript (types in JSDoc), served as it is: the web template mounts `src/client` at `/kit`. `createOutbox({ send, store, newId, now, owner })` gives `add(event)`, `pending()`, `flush()`, `watch(target, onError)`, and since 0.9.0 (ADR-084) `status()` and `subscribe(listener)`, since 0.13.0 (ADR-2026-12-24-outbox-owner) `owner()`, `setOwner(person)` and `signOut({ queued })`; `indexedDbStore(name)`, `memoryStore()`, `jsonSender(url)`, `OutboxSendError`, `SIGN_OUT_QUEUED` |
 | `@hub/web-kit/client/reads` | the page's last data (0.12.0, ADR-2026-12-23-page-first-reads), a browser module like the outbox, served under `/kit/reads.js`. `createReads({ store, fetch, now, timeoutMs, storeMs })` gives `get(path)`, `last(path)` and `clear()`; `indexedDbReads(name)`, `memoryReads()`, `keepable(res)`, `ageText(at, { now, locale })`, `ReadError` |
 | `@hub/web-kit/client/records` | the page's records (0.36.1, ADR-2026-12-25-kit-page-base, below), a browser module served under `/kit/records.js`: `createRecords({ lists, places })`, `artifactPlace({ own })`, `serverPlace(name)`, `localPlace(name)`, `memoryPlace(initial)`, `RecordRefused`, `MAX_RECORD_BYTES` |
@@ -122,6 +127,8 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/lieux` | Lieux (0.14.0, ADR-2026-12-25-lieux-place-format), the places the apps share, `lieux/v1`: `readPlace(doc)` (the check, a `PlaceError` when it is not one), `walls`, `wallOf`, `openingCenter`, `outline`, `placeBounds`, `buildModel(place)` (the 3D model as data), `wallBoxes`, `fromMaison(plan, home, { id, nom })`, `toMaison(place)` (`{ plan, home, lost }`). A browser module served under `/kit/lieux.js`, which Node runs too; beside it `client/lieux-polygon` (areas, inside, simple outlines) and `client/lieux-sun` (`sunAt`, `sunDirection`, the clock's solar time) |
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
 | `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
+| `@hub/web-kit/client/characters`, `/client/characters-core`, `/client/characters-look` | a character (0.71.0, below): `createCharacters(THREE)` (a body on 16 bones, dressed and posed at any second), `lookOf`, the ready-made `LOOKS`, the twelve `GESTURES`; `lookPanel({ allure, own, onChange, three, say })`, the panel that dresses it |
+| `@hub/web-kit/client/avatar`, `/client/avatar-panel` | a person's avatar (0.71.0, below), `avatar/v0`: `readAvatar(doc)` (the check, an `AvatarError` when it is not one), `apart`, `allureOf`, `keepTenue`, `wearTenue`, `dropTenue`, `wornOf`, `eyesOf`; `avatarPanel({ avatar, own, onChange, three })`, the outfits one likes and the panel that dresses |
 
 ## The last reads (the page)
 
@@ -569,6 +576,37 @@ while (quality.refine()) await frame(); // while nothing moves: one image more e
 
 - `userData.flat = true` on a mesh keeps its drawing without relief (a lawn, a poster). An overlay drawn after `draw` stays
   the app's; `again()` draws the last image once more, for a copy of the canvas.
+
+## A character and an avatar (`@hub/web-kit/client/characters`, `/client/avatar`, 0.71.0)
+
+A character is drawn with the app's own three.js, from a look: a height, a build, a skin, hair, clothes, what is worn, a
+stick or a wheelchair. What a look does not say, or says in a word this kit does not know, reads as the default.
+
+```js
+import * as THREE from "/vendor/three/three.module.js"; // the app's own, pinned and served by it
+import { createCharacters } from "/kit/characters.js";
+import { avatarPanel } from "/kit/avatar-panel.js";
+import { allureOf } from "/kit/avatar.js";
+
+const all = createCharacters(THREE), one = all.character(null, "#2f6fb0", 0);
+scene.add(one.group);
+const panel = avatarPanel({
+  avatar: await kept(), own: "#2f6fb0", three: () => import("/vendor/three/three.module.js"),
+  onChange: (avatar) => { one.wear(allureOf(avatar)); save(avatar); },
+});
+document.querySelector("#dressing").append(panel.el);
+one.poseAt({ x: 0, y: 0, dir: 180, step: 0, stride: 0 }, { t: seconds, gesture: { nom: "saluer", main: "droite", s: 0 } });
+```
+
+- The page links `/kit/characters.css`. The words are in French: `texts` replaces the dressing's, `say(key, values)` answers
+  the look panel's, over the keys of `CHARACTER_TEXT`.
+- **An avatar belongs to a person, and the kit stores none.** The server runs `readAvatar` before it keeps one, and shows it
+  to nobody the person has not chosen: a height, a skin and a wheelchair can describe someone.
+- An outfit is what is put on and taken off, a hat included. The body stays when it changes, and so do glasses and a beard.
+- `avatar/v0` is a trial: the `v0` says that it may still change. `readAvatar` refuses another version.
+- The body comes from BoneDry, under the MIT licence: `characters-LICENSE.txt` stays beside `characters-data.js`.
+- With a service worker, put in its `SHELL` the files the page imports: `avatar.js`, `avatar-panel.js`, `characters.js`,
+  `characters-core.js`, `characters-data.js` (340 KB), `characters-look.js`, `panel.js` and `characters.css`.
 
 ## The AI entry (`@hub/web-kit/ai`, ADR-027)
 
@@ -1263,7 +1301,9 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 
 Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied: files
 an app keeps beside it (photos) are not. An update is refused when the code was changed in the folder, when it is not on
-the branch the repo publishes, or when something still answers on the port. `data/update.json` is there while an update runs: if the computer
+the branch the repo publishes, or when something still answers on the port. One command at a time starts or stops the server (`data/server.lock`,
+0.71.2): before, an app opened by its icon at the very end of an update could no longer be opened, stopped or updated by its own commands
+until the computer was restarted. `data/update.json` is there while an update runs: if the computer
 stops in the middle, the next command goes back first. Exit codes: 0 done, 1 failed, 2 refused with nothing changed.
 
 **An app taken as a package** (0.48.0, ADR-2026-12-26-package-data-apart; the zip of `hub.ps1 release`) keeps its data in the

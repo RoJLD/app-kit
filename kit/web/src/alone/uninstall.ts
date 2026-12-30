@@ -14,7 +14,7 @@ import { answering } from "./server.ts";
 import type { Tailscale } from "./tailscale.ts";
 
 /** What is under data/ and is no data: this copy's own marks, and what the kit makes again. */
-const MARKS = new Set(["alone.json", "bucket", "kit", "kit-replaced", "kit.json", "place", "pnpm-lock.before", "server.json", "server.log", "server.log.1", "update-asked.json", "update.json", "update.log"]);
+const MARKS = new Set(["alone.json", "bucket", "kit", "kit-replaced", "kit.json", "place", "pnpm-lock.before", "server.json", "server.lock", "server.log", "server.log.1", "update-asked.json", "update.json", "update.log"]);
 
 /** Where the data of the apps taken off is kept. */
 export const keptOf = (app: string): string => join(brainHome(), "app-data-kept", app);
