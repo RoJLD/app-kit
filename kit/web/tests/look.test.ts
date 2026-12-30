@@ -53,7 +53,7 @@ it("the accent by day is the colour given, when it can be read", () => {
 
 it("an id always draws the same colour, never the kit's blue nor a violet", () => {
   expect(drawnFrom("potager")).toBe(drawnFrom("potager"));
-  const drawn = ["potager", "garage", "lecture", "journal", "recettes", "voyages", "photos", "atelier", "musique", "budget"].map(drawnFrom);
+  const drawn = ["potager", "jardin", "lecture", "journal", "recettes", "voyages", "photos", "atelier", "musique", "budget"].map(drawnFrom);
   expect(new Set(drawn).size).toBeGreaterThan(4);
   for (const colour of drawn) { const hue = oklch(colour)[2]; expect(hue > 225 && hue < 345, colour).toBe(false); }
 });
