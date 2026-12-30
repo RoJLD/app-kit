@@ -221,9 +221,16 @@ describe("its pages tried on a slow server", () => {
   live("names what a change made before the last answer takes back, and nothing once the changes wait for each other", async () => {
     // the whole record sent again, as the last answer gave it
     const [stale, queued] = await Promise.all([slowly(`${FIELDS} main.onchange = async (e) => { v = await post({ ...v, [e.target.id]: e.target.value }); draw(); };
-main.onclick = async (e) => { if (e.target.id === "water") { v = await post({ ...v, watered: 1 }); draw(); } };`), slowly(QUEUE)]);
+main.onclick = async (e) => { if (e.target.id === "water") { v = await post({ ...v, watered: 1 }); draw(); } };`, { totalMs: 280_000 }), slowly(QUEUE, { totalMs: 280_000 })]);
     expect(stale).toEqual(["/: on a slow server, what is typed in #pot is not saved", ...["before", "after"].map((w) => `/: on a slow server, what is typed in #name just ${w} a click on "Water" is not saved`)]);
     expect(queued).toEqual([]);
+  }, 300_000);
+
+  live("sees the same losses in a page, or on a machine, too slow for the gestures to end before the first answer", async () => {
+    const page = `${FIELDS} const long = () => { for (const t0 = Date.now(); Date.now() - t0 < 300;); };
+main.onchange = async (e) => { const sent = post({ ...v, [e.target.id]: e.target.value }); long(); v = await sent; draw(); };
+main.onclick = async (e) => { if (e.target.id === "water") { v = await post({ ...v, watered: 1 }); draw(); } };`;
+    expect(await slowly(page, { totalMs: 280_000 })).toEqual(["/: on a slow server, what is typed in #pot is not saved", ...["before", "after"].map((w) => `/: on a slow server, what is typed in #name just ${w} a click on "Water" is not saved`)]);
   }, 300_000);
 
   live("names a form's text taken away by the answer to what was sent before it, and not a form cleared as it is sent", async () => {
