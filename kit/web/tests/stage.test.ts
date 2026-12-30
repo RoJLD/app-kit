@@ -1,11 +1,15 @@
 // The page whose content fills the window (template/ui/stage.css, stage.js, look.js' follow), played in this machine's own
-// browser on the garden of docs/plein-ecran. Skipped where there is no Chrome, Chromium or Edge.
+// browser on the garden of docs/plein-ecran. Skipped where there is no Chrome, Chromium or Edge, and where that garden
+// is not there: it is this repository's own page, which a hub taking the kit does not have.
+import { existsSync } from "node:fs";
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findBrowser, launch, serve, type Cdp } from "../src/testing/browser.ts";
 
 const dir = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+/** The garden is this repository's own page, under its docs: a hub that takes the kit has `kit/` and not it. */
+const GARDEN = dir("../../../docs/plein-ecran");
 let cdp: Cdp, server: Server, origin: string;
 
 /** The garden at this size, in a browser that remembers nothing; answers what a script gives back there. */
@@ -27,9 +31,9 @@ async function open(width: number, height: number, dark = false) {
   };
 }
 
-describe.skipIf(!findBrowser())("a page whose content fills the window", { timeout: 60_000 }, () => {
+describe.skipIf(!findBrowser() || !existsSync(GARDEN))("a page whose content fills the window", { timeout: 60_000 }, () => {
   beforeAll(async () => {
-    ({ server, origin } = await serve([{ prefix: "/", dir: dir("../../../docs/plein-ecran") }, { prefix: "/ui", dir: dir("../../template/ui") }, { prefix: "/devkit", dir: dir("../../template/devkit") }]));
+    ({ server, origin } = await serve([{ prefix: "/", dir: GARDEN }, { prefix: "/ui", dir: dir("../../template/ui") }, { prefix: "/devkit", dir: dir("../../template/devkit") }]));
     cdp = await launch(findBrowser()!);
   }, 60_000);
   afterAll(async () => { await cdp?.close(); server?.close(); });
