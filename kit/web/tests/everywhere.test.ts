@@ -69,6 +69,22 @@ it("names the other machines of the hub and leaves the list in a file, with noth
   expect(says()).toContain(file);
 });
 
+it("reads the machines where the hub's data is, and says it when that folder cannot be found", async () => {
+  link();
+  const data = join(work, "hub-data");
+  mkdirSync(join(data, "apps"), { recursive: true });
+  put(join(data, "machines", "ATTIC.json"), JSON.stringify({ apps: { garden: { root: "/srv/garden" } } }));
+  put(join(hub, "data-dir.local"), data);
+  await run("uninstall", "--erase-everywhere", "garden");
+  expect(says()).toContain("On ATTIC, in /srv/garden");
+  expect(says()).not.toContain("LAPTOP");
+  lines.length = 0;
+  put(join(hub, "data-dir.local"), join(work, "absent"));
+  await run("uninstall", "--erase-everywhere", "garden");
+  expect(says()).toContain("list of machines could not be read");
+  expect(says()).not.toContain("LAPTOP");
+});
+
 it("says of each encrypted copy whether the app goes from it, and passes over one it was never on", async () => {
   link();
   const copies = [{ name: "disk", repo: "E:\\copies", offsite: false }, { name: "key", repo: "F:\\k", offsite: true, occasional: true, not_on: ["garden"] }];

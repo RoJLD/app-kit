@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { usualHubFolder } from "../hub/cache.ts";
+import { dataDir } from "../hub/data.ts";
 import { apartOf, brainHome } from "./apart.ts";
 import type { AloneConfig } from "./config.ts";
 import type { Hub } from "./hub.ts";
@@ -63,7 +64,7 @@ async function backupOf(hub: Hub | null, app: string): Promise<HubBackup | null>
 
 /** The other machines whose file in the hub names this app, and its folder there. */
 function machinesWith(hub: Hub, app: string): { machine: string; root: string }[] {
-  const dir = join(hub.link.hub, "machines"), me = (hub.link.machine ?? hostname()).toLowerCase();
+  const dir = join(dataDir(hub.link.hub), "machines"), me = (hub.link.machine ?? hostname()).toLowerCase();
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((n) => n.endsWith(".json") && n.slice(0, -5).toLowerCase() !== me).sort().flatMap((n) => {
     const said = readJson(join(dir, n)) as { apps?: Record<string, { root?: unknown } | undefined> } | null;
@@ -102,7 +103,12 @@ export async function placesOf(cfg: AloneConfig, hub: Hub | null): Promise<Every
       : `its former days stay there, up to twelve months, and no command takes one app out. ${c.occasional ? "They go sooner only if that copy is made anew." : "Made anew elsewhere, that copy no longer has them: then delete this one."}`}`);
   }
 
-  const others = hub?.there ? machinesWith(hub, app) : [];
+  let others: { machine: string; root: string }[] = [];
+  try {
+    if (hub?.there) others = machinesWith(hub, app);
+  } catch {
+    left.push("The hub's list of machines could not be read: its data-dir.local names no usable folder. Another computer may hold the app.");
+  }
   for (const o of others) left.push(`On ${o.machine}, in ${o.root}: node tools/app.mjs uninstall --erase-everywhere ${app}, then the same with --apply. It holds its own data, which this computer cannot erase.`);
   left.push(
     `${others.length ? "Any other computer" : "Each other computer"} where the app was installed, and any other folder of it on this one: ${others.length ? "the same command" : `node tools/app.mjs uninstall --erase-everywhere ${app} --apply`}, in the app's folder there.`,
