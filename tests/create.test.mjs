@@ -40,6 +40,20 @@ test("a new app has its name everywhere, its licence to choose, and the kit's li
   assert.ok(existsSync(join(root, "web/icons/icon-512.png")));
 });
 
+test("a new app has colours of its own, from its id or from the one given", () => {
+  const drawn = createApp({ id: "tiny-look", folder: join(work, "look") });
+  assert.doesNotMatch(textOf(drawn, "web/look.css"), /#1b64be/);
+  assert.match(textOf(drawn, "web/look.css"), /drawn from the app's id/);
+  const given = createApp({ id: "tiny-rust", folder: join(work, "rust"), colour: "#b4532a" });
+  assert.match(textOf(given, "web/look.css"), /--ui-accent: light-dark\(#b4532a, /);
+  const bar = JSON.parse(textOf(given, "web/manifest.webmanifest")).theme_color;
+  assert.match(textOf(given, "web/icons/icon.svg"), new RegExp(`fill="${bar}"`)); // the icons are drawn after, in the same colour
+  for (const bad of [{ colour: "red" }, { colour: "#777777" }, { colour: "#b4532a", template: "service" }]) {
+    assert.throws(() => createApp({ id: "ok", folder: join(work, "never-look"), ...bad }), Refused, JSON.stringify(bad));
+  }
+  assert.equal(existsSync(join(work, "never-look")), false);
+});
+
 test("an app is made whole through a folder that is a link", () => {
   mkdirSync(join(work, "real"));
   symlinkSync(join(work, "real"), join(work, "link"), "junction");

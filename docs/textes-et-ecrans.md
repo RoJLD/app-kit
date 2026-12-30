@@ -31,6 +31,7 @@ Une app faite avant cette commande l'ajoute à son `package.json` :
 | `enthousiasme` : le résultat, sans félicitations | Super, c'est enregistré ! | Enregistré |
 | `emoji` : ni à la place d'un mot, ni d'une icône | 📄 Voir la lettre | Voir la lettre |
 | `titre-degrade`, `degrade-violet` | un titre en dégradé indigo et rose | une couleur de l'app |
+| `sans-couleur` : une app a ses couleurs | le bleu et le gris du kit, noirs la nuit | `pnpm look --colour "#b4532a"`, une couleur de son sujet |
 
 Pour les nombres, le kit a `hubui.count(n, "session")` : « 1 session », « 3 sessions ».
 
@@ -48,6 +49,8 @@ Ces signes sont souvent justes. Le contrôle les montre avec `--all` et ne fait 
 - `phrase` : plus de 35 mots. Coupe.
 - `contraste` : « X, pas Y ». À garder si quelqu'un peut vraiment confondre (« Brouillon, pas une facture »). Sinon, garde X.
 - `pas-seulement` : « pas seulement X, mais Y ». Garde Y.
+- `couleur-tiree` : les couleurs viennent du nom de l'app. Elles la distinguent, sans rien dire d'elle : choisis-en une.
+- `fond-du-kit` : seul l'accent est à l'app. Le fond, les panneaux et la barre sont encore les gris du kit.
 - `verre`, `surtitre` : flou derrière un panneau, petites capitales espacées. À garder s'ils servent à lire.
 
 ### Une exception
@@ -88,6 +91,20 @@ Pour chaque écran :
 
 Interdire les signes connus ne suffit pas : on retombe sur le modèle suivant. Pars d'un écran de l'app déjà réussi, puis écris
 le nouveau à côté.
+
+## Les couleurs d'une app
+
+Une app neuve reçoit des couleurs tirées de son nom : fond, panneaux, barre du haut, accent et icône, le jour et la nuit. Deux
+apps ne se ressemblent donc presque jamais, mais personne n'a choisi. Prends une couleur dans ce dont l'app parle (la terre d'un
+potager, la rouille d'un atelier, le sol de Mars) et donne-la :
+
+```
+pnpm look --colour "#b4532a"   # toute la palette, chaque texte lisible sur son fond
+pnpm icons                     # l'icône, de la même couleur
+```
+
+Monte ensuite `VERSION` dans `web/sw.js`. Les couleurs font qu'on reconnaît l'app. Ce qu'elle a d'à elle (ses dessins, ses mots,
+ce que montre son premier écran) reste à faire : le contrôle ne le voit pas.
 
 ## Quand s'en servir
 

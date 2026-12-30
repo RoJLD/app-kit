@@ -36,6 +36,9 @@ jobs:
         run: |
           pnpm lint
           pnpm typecheck
+      - name: Texts and colours
+        # What no one reread, and a page left in the kit's grey and blue (docs/textes-et-ecrans.md of the kit).
+        run: pnpm texts
       - name: Tests and coverage
         # The reports are those projects.yaml repos[].tools names, which brain audit reads.
         run: pnpm coverage --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml
