@@ -15,6 +15,9 @@
 // The server takes slow_ms over a change, a third of it over the next: two sent together arrive in the other order, as on
 // two connections of a phone. A page that sends one change after the other sees no difference.
 //
+// A hurried run proves something only while its gestures go faster than the answers. On a busy machine, or in a page slow to
+// take each change, they do not: the server then takes longer, as long as they need, and the run is played again.
+//
 //   row.slow { fields, clicked, lost: [{ button, order, fields: [name], shown?, once? }], skipped, untried?, partial? }
 //     shown: these were never to be saved by themselves (a form being filled); they went from the page.
 //
@@ -65,6 +68,10 @@ const SILENT_MS = 800;
 const ANSWERS_MS = 30_000;
 /** Between two fields filled calmly: on a server that answers at once, each is saved and drawn before the next, a busy machine apart. */
 const CALM_MS = 300;
+/** Two fields and a click must end before the shortest answer, a third of the delay. */
+const ENOUGH = 3 * 3;
+/** The longest delay the server is given for slow gestures. */
+const LONGEST_MS = 5000;
 // Never the same text twice, from one page to the next either: what another page saved, shown in a list here, would count as saved.
 let round = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -101,24 +108,35 @@ export async function slowPass({ ev, load, rest, leave, hit, here, sent, slow, s
     return false;
   };
   const read = async (typed: readonly Filled[]): Promise<boolean[]> => (await ev(readKept(scope, typed)).catch(() => null)) ?? typed.map(() => false);
-  let sentAny = false;
-  /** One run: null when its gestures could not be made, or its page not be read again. */
+  let sentAny = false, delay = slowMs, gesture = 0; // gesture: how long each one took in the last run
+  /** One run, played again when its gestures were too slow for the delay; the first one stands when it cannot be. */
   const run = async (button: Button | null, order: Order, hurried: boolean): Promise<Run | null> => {
+    const first = await play(button, order, hurried);
+    if (!first || !hurried || gesture * ENOUGH <= delay || delay >= LONGEST_MS) return first;
+    delay = Math.min(LONGEST_MS, Math.ceil(gesture * ENOUGH * 2));
+    const sentFirst = sentAny, again = await play(button, order, true);
+    if (!again) sentAny = sentFirst;
+    return again ?? first;
+  };
+  /** The gestures of one run, once: null when its gestures could not be made, or its page not be read again. */
+  const play = async (button: Button | null, order: Order, hurried: boolean): Promise<Run | null> => {
     await slow(0);
     await load();
     const drawn = new Map<string, string | boolean>(await ev(valuesNow(scope)));
     sent.length = 0;
-    await slow(hurried ? slowMs : 0);
+    await slow(hurried ? delay : 0);
     const fill = async (): Promise<Filled[]> => { await ev(fillAll(scope, round++, hurried ? undefined : CALM_MS)); if (!hurried) { await quiet(); await rest(); } const typed = await ev("window.__hubTyped"); if (!typed) throw new Error("another page"); return typed; };
     const click = async () => (await ev(pick(scope, button!.action, button!.path))) && (await hit());
-    let typed: Filled[] = [];
+    let typed: Filled[] = [], began = Date.now(), took = 0;
     try {
       if (order !== "after") typed = await fill(); // (typed, before, leaves)
       if (button && !(await click())) return null;
-      if (order === "after") { if (!hurried) { await quiet(); await rest(); } if (!(await here())) return null; typed = await fill(); }
+      took = Date.now() - began;
+      if (order === "after") { if (!hurried) { await quiet(); await rest(); } if (!(await here())) return null; began = Date.now(); typed = await fill(); took += Date.now() - began; }
     } catch { return null; } // another document came under the gestures
+    gesture = took / Math.max(1, typed.length + (button ? 1 : 0));
     let shown = typed.map(() => false);
-    if (order === "leaves" && hurried) { if (await leave()) return new Map(); await sleep(slowMs + SILENT_MS); } // asked first: someone stays
+    if (order === "leaves" && hurried) { if (await leave()) return new Map(); await sleep(delay + SILENT_MS); } // asked first: someone stays
     else {
       // as long as the calm run waits in all: a page that saves a second after the last letter is not lost for that
       if (!(await quiet(hurried ? (order === "after" ? 3 : 2) * SILENT_MS + 500 : SILENT_MS))) return null;
