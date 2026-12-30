@@ -1300,7 +1300,7 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied: files
 an app keeps beside it (photos) are not. An update is refused when the code was changed in the folder, when it is not on
 the branch the repo publishes, or when something still answers on the port. One command at a time starts or stops the server (`data/server.lock`,
-0.71.1): before, an app opened by its icon at the very end of an update could no longer be opened, stopped or updated by its own commands
+0.71.2): before, an app opened by its icon at the very end of an update could no longer be opened, stopped or updated by its own commands
 until the computer was restarted. `data/update.json` is there while an update runs: if the computer
 stops in the middle, the next command goes back first. Exit codes: 0 done, 1 failed, 2 refused with nothing changed.
 
