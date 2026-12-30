@@ -141,6 +141,10 @@ $steps = @(
        done = { Test-BundleFresh }
        run = { Push-Location $root
                try { & pnpm build; if ($LASTEXITCODE) { throw "pnpm build failed ($LASTEXITCODE)" } } finally { Pop-Location } } },
+    # The app's colours, before its icons, which take them: from its id, while it still wears the kit's own.
+    @{ name = 'look'; what = 'colours of its own in web\look.css, drawn from its id (pnpm look --colour "#rrggbb" gives it one from its subject)'
+       done = { $css = Join-Path $root 'web\look.css'; -not (Test-Path -LiteralPath $css) -or -not (Select-String -LiteralPath $css -SimpleMatch 'light-dark(#1b64be, #6aabf1)' -Quiet) }
+       run = { & node (Join-Path $root 'vendor\hub-web-kit\src\look\look.mjs') $root --auto; if ($LASTEXITCODE) { throw "look failed ($LASTEXITCODE)" } } },
     # The PWA's icons (ADR-028): drawn once from the manifest; an app's own drawing is never redrawn here.
     @{ name = 'icons'; what = 'the PWA icons in web\icons (node tools\make-icons.mjs: the initial on the manifest''s theme_color, app.ico for the hub''s shortcut)'
        done = { Test-Path -LiteralPath (Join-Path $root 'web\icons\icon-512.png') }

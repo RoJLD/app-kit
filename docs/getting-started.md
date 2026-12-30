@@ -22,6 +22,9 @@ Open <http://127.0.0.1:8820/>. The page is in French, and says Â« Son serveur rÃ
 If the first command says `EACCES` (Linux, macOS), your system keeps that folder for its administrator: run it again with `sudo`
 in front. The other commands never need it.
 
+The app has colours of its own, drawn from its id. To give it one that comes from its subject, make it with
+`--colour "#b4532a"`, or run `pnpm look --colour "#b4532a"` then `pnpm icons` in its folder.
+
 If port 8820 is taken, make the app with `--port 8830`, or start it with `pnpm start --port 8830`.
 
 ## 2. Give it a table
@@ -81,11 +84,11 @@ routes.route("/", booksRoutes(db));
 
 ## 4. Show it on the page
 
-In `web/index.html`, after the title:
+In `web/index.html`, at the top of its content:
 
 <!-- after: web/index.html -->
 ```html
-<h1>Books</h1>
+<main class="wrap">
 <form id="add-book"><label>Title <input name="title" required maxlength="200"></label> <button>Add</button></form>
 <ul id="books"></ul>
 <script type="module" src="/books.js"></script>

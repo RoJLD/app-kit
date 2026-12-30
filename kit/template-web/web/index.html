@@ -14,18 +14,23 @@
 <link rel="stylesheet" href="/ui/motion.css">
 <link rel="stylesheet" href="/look.css">
 <style>
-body{padding-block:var(--ui-space-6)}
+.ui-bar{align-items:center;padding-block:var(--ui-space-3)}
+.ui-bar img{padding:0;min-height:0;border-radius:var(--ui-radius)}
+.ui-bar h1{margin:0}
+main{padding-block:var(--ui-space-5)}
 section{margin-block:var(--ui-space-5)}
 </style>
 </head>
-<body class="wrap">
-<h1>{name}</h1>
+<body>
+<header class="ui-bar"><img src="/icons/icon.svg" alt="" width="40" height="40"><h1>{name}</h1></header>
+<main class="wrap">
 <p class="mute">Une app du hub, née du kit (template web). Son serveur répond : <span id="health">…</span></p>
 <p>Première lecture : <span id="hello">…</span> <span id="hello-age" class="mute"></span></p>
 <p id="push" hidden>Notifications : <span id="push-state" role="status">…</span> <button id="push-on" type="button" hidden>Activer</button> <button id="push-off" type="button" hidden>Désactiver</button> <button id="push-test" type="button" hidden>Tester</button></p>
 <section id="alerts" aria-label="Être prévenu·e autrement" hidden></section>
 <section id="look" aria-label="Apparence"></section>
 <p data-dev-only>Mode dev : l'API est sous <code>/api/</code>, la page dans <code>web/</code>.</p>
+</main>
 <script src="/ui/hubui.js"></script>
 <script src="/ui/hubui-forms.js"></script>
 <script src="/ui/motion.js"></script>
