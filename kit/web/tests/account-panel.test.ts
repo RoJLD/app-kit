@@ -13,12 +13,18 @@ import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 const ORIGIN = "http://localhost:8800";
 let host: HTMLElement, accounts: Accounts, app: Hono, jar: string, down: boolean;
 
+let asked = 0, under = 0;
 const ask = (async (url: string, init: RequestInit = {}) => {
+  asked++;
   if (down) throw new TypeError("no network");
-  return app.request(url, { ...init, headers: { ...(init.headers as Record<string, string>), origin: ORIGIN, cookie: jar } });
+  under++;
+  try { return await app.request(url, { ...init, headers: { ...(init.headers as Record<string, string>), origin: ORIGIN, cookie: jar } }); } finally { under--; }
 }) as typeof fetch;
 const signIn = createSignIn({ fetch: ask });
-const settle = () => new Promise((ok) => setTimeout(ok, 20));
+/** Until no request is under way nor was made for 20 ms, however slow the machine. */
+const settle = async () => {
+  for (let before = -1; under || before !== asked;) { before = asked; await new Promise((ok) => setTimeout(ok, 20)); }
+};
 const button = (label: string) => [...host.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent!) === label);
 const click = async (label: string) => {
   const b = button(label);
