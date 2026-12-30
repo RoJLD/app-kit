@@ -1,0 +1,27 @@
+/* The garden, one palette a season (pnpm look writes the first; the second is the same from another colour). */
+:root, [data-palette="printemps"] {
+  --ui-bg: light-dark(#eff7ee, #0d170c);
+  --ui-panel: light-dark(#fbfdfa, #162315);
+  --ui-ink: light-dark(#172316, #e8efe8);
+  --ui-mute: light-dark(#596857, #9dad9c);
+  --ui-line: light-dark(#d6e2d5, #2e3e2d);
+  --ui-rule: light-dark(#7a8e78, #657862);
+  --ui-accent: light-dark(#3f7d3a, #8dce87);
+  --ui-on-accent: light-dark(#ffffff, #0d170c);
+  --ui-bar: light-dark(#235b1f, #193916);
+  --ui-bar-deep: light-dark(#134710, #0e290c);
+  --ui-on-bar: light-dark(#f2f9f2, #f2f9f2);
+}
+[data-palette="automne"] {
+  --ui-bg: light-dark(#fdf2ed, #1e100a);
+  --ui-panel: light-dark(#fdfcfc, #2c1a13);
+  --ui-ink: light-dark(#2c1a14, #f4eae7);
+  --ui-mute: light-dark(#745e55, #b9a299);
+  --ui-line: light-dark(#ecdad3, #4a332a);
+  --ui-rule: light-dark(#9f8276, #876a5f);
+  --ui-accent: light-dark(#b4532a, #fe9f79);
+  --ui-on-accent: light-dark(#ffffff, #1e100a);
+  --ui-bar: light-dark(#7d3414, #4d2211);
+  --ui-bar-deep: light-dark(#632406, #391608);
+  --ui-on-bar: light-dark(#fef4f1, #fef4f1);
+}
