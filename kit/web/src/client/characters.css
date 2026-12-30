@@ -14,7 +14,9 @@
 .ch-paint button[aria-pressed="true"] { border-color: var(--ui-accent); }
 .ch-worn label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 @media (max-width: 560px) { .ch { grid-template-columns: minmax(0, 1fr); } .ch-canvas { height: 280px; } }
-.av-outfits { list-style: none; margin: 0; padding: 0; }
+.av { display: grid; gap: 12px; }
+.av h3, .av p { margin: 0; }
+.av .av-outfits { list-style: none; margin: 0; padding: 0; }
 .av-outfits li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 8px; }
 .av button, .av-keep input { min-height: 44px; font: inherit; }
 .av-wear { text-align: left; overflow-wrap: anywhere; }
@@ -23,3 +25,5 @@
 .av-keep label { display: grid; gap: 4px; flex: 1 1 200px; }
 .av-dress > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 .av-said:empty { display: none; }
+.ch-more > summary::before, .av-dress > summary::before { content: "▸"; content: "▸" / ""; margin-inline-end: 8px; }
+.ch-more[open] > summary::before, .av-dress[open] > summary::before { content: "▾"; content: "▾" / ""; }
