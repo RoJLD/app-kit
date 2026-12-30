@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findBrowser, linesOf, probeApp, removeStaleStores, startApp, withoutComments } from "../src/testing/pages.ts";
+import { lostBetween } from "../src/testing/slow.ts";
 
 const PAGE = (keep: boolean) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Garden</title></head><body><main></main><script>
 const main = document.querySelector("main");
@@ -192,6 +193,103 @@ ${SERVER(true)}`);
   }, 20_000);
 });
 
+// A record of two fields and a list, kept by a server that answers each change with the whole of it.
+const RECORD = `import { createServer } from "node:http"; import { readFileSync, writeFileSync } from "node:fs";
+const store: string = process.env.GARDEN_DB!, read = () => JSON.parse(readFileSync(store, "utf8")), write = (v: unknown) => writeFileSync(store, JSON.stringify(v));
+write({ name: "Fern", pot: "4", list: [] });
+createServer((q, s) => {
+  if (q.method === "POST") { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { const { add, ...rest } = JSON.parse(b), v = { ...read(), ...rest }; if (add) v.list.push(add); write(v); s.end(JSON.stringify(v)); }); return; }
+  if (q.url === "/record") { s.end(JSON.stringify(read())); return; }
+  s.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); s.end("PAGE");
+}).listen(Number(process.argv.at(-1)), "127.0.0.1");`;
+const FIELDS = `const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><input id="pot" type="number" aria-label="pot" value="' + v.pot + '"><button id="water">Water</button>'; };`;
+const slowly = (script: string, more: object = {}) => {
+  const root = garden();
+  const page = `<!DOCTYPE html><html lang="en"><title>G</title><main></main><script>const main = document.querySelector("main"); let v;
+const post = async (b) => (await fetch("/record", { method: "POST", body: JSON.stringify(b) })).json();
+${script}
+fetch("/record").then((r) => r.json()).then((x) => { v = x; draw(); });</script></html>`;
+  writeFileSync(join(root, "src", "node", "server.ts"), RECORD.replace('"PAGE"', () => JSON.stringify(page)));
+  return probeApp({ root, env: ENV, slow: true, ...more });
+};
+// Each field saved as it is left, one after the other: what is sent is worked out from the last answer.
+const QUEUE = `${FIELDS} let turn = Promise.resolve(); const save = (change) => { turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); }); };
+main.onchange = (e) => save({ [e.target.id]: e.target.value }); main.onclick = (e) => { if (e.target.id === "water") save({ watered: 1 }); };`;
+
+describe("its pages tried on a slow server", () => {
+  live("names what a change made before the last answer takes back, and nothing once the changes wait for each other", async () => {
+    // the whole record sent again, as the last answer gave it
+    const [stale, queued] = await Promise.all([slowly(`${FIELDS} main.onchange = async (e) => { v = await post({ ...v, [e.target.id]: e.target.value }); draw(); };
+main.onclick = async (e) => { if (e.target.id === "water") { v = await post({ ...v, watered: 1 }); draw(); } };`), slowly(QUEUE)]);
+    expect(stale).toEqual(["/: on a slow server, what is typed in #pot is not saved", ...["before", "after"].map((w) => `/: on a slow server, what is typed in #name just ${w} a click on "Water" is not saved`)]);
+    expect(queued).toEqual([]);
+  }, 300_000);
+
+  live("names a form's text taken away by the answer to what was sent before it, and not a form cleared as it is sent", async () => {
+    const [cleared, kept] = await Promise.all([slowly(`const draw = () => { main.innerHTML = '<input id="add" aria-label="add"><button id="go">Add</button><ul>' + v.list.map((x) => "<li>" + x + "</li>").join("") + "</ul>"; };
+main.onclick = async (e) => { if (e.target.id === "go") { v = await post({ add: document.getElementById("add").value }); draw(); } };`),
+    slowly(`main.innerHTML = '<input id="add" aria-label="add"><button id="go">Add</button><ul></ul>'; const draw = () => { main.querySelector("ul").innerHTML = v.list.map((x) => "<li>" + x + "</li>").join(""); };
+main.onclick = async (e) => { if (e.target.id === "go") { const f = document.getElementById("add"), add = f.value; f.value = ""; if (add) v = await post({ add }); draw(); } };`)]);
+    expect(cleared).toEqual(['/: on a slow server, what is typed in #add just after a click on "Add" goes from the page']);
+    expect(kept).toEqual([]);
+  }, 300_000);
+
+  live("closes the page at once when asked to: the changes still waiting are lost, unless the page asks first", async () => {
+    const guard = "let busy = 0; window.addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });";
+    // a form that nothing saves yet stands beside: closed, the page takes its text at any speed
+    const beside = `main.insertAdjacentHTML("afterend", '<input id="note" aria-label="note">'); ${QUEUE}`;
+    const [silent, asks] = await Promise.all([slowly(beside, { leaves: true }), slowly(`${guard} ${QUEUE.replace("turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); });", "busy++; turn = turn.then(async () => { v = await post({ ...v, ...change }); busy--; draw(); });")}`, { leaves: true })]);
+    expect(silent).toEqual(["/: on a slow server, what is typed in #pot when the page is closed at once is not saved"]);
+    expect(asks).toEqual([]);
+  }, 300_000);
+
+  live("sees a loss that the page still shows, or whose button turns, and names none that the wait alone explains", async () => {
+    const own = (then: string) => `${FIELDS} ${then}`;
+    const [save, turns, late, sent] = await Promise.all([
+      // two whole records at once, the second one there first
+      slowly(own('main.onclick = (e) => { if (e.target.id === "water") for (const k of ["name", "pot"]) void post({ ...v, [k]: document.getElementById(k).value }); };')),
+      slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><button>' + (v.dry ? "Water" : "Dry") + "</button>"; };
+main.onchange = async (e) => { v = await post({ ...v, name: e.target.value }); draw(); }; main.onclick = async (e) => { if (e.target.closest("button")) { v = await post({ ...v, dry: !v.dry }); draw(); } };`),
+      // saved a while after the last letter, whatever the server
+      slowly(own("let t, p = {}; main.oninput = (e) => { p[e.target.id] = e.target.value; clearTimeout(t); t = setTimeout(() => { void post(p); p = {}; }, 1300); };")),
+      // already sent when the page is closed
+      slowly(own("main.onchange = (e) => { void post({ [e.target.id]: e.target.value }); };"), { leaves: true })]);
+    expect(save).toEqual(['/: on a slow server, what is typed in #pot just before a click on "Water" is not saved']);
+    expect(turns).toEqual([expect.stringMatching(/what is typed in #name just after a click on "(Dry|Water)" is not saved$/)]);
+    expect([late, sent]).toEqual([[], []]);
+  }, 300_000);
+
+  live("does not take what another page saved for what this one lost, and says so when a page could not be tried", async () => {
+    const list = `const draw = () => { main.innerHTML = '<input id="add" aria-label="add"><button id="water">Water</button><ul>' + v.list.map((x) => "<li>" + x + "</li>").join("") + "</ul>"; };
+main.onchange = async (e) => { v = await post({ add: e.target.value }); draw(); };
+main.onclick = async (e) => { if (e.target.id === "water") { v = await post(location.pathname === "/b" ? { ...v, watered: 1 } : { watered: 1 }); draw(); } };`;
+    const again = (button: string) => slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '"><input id="pot" type="number" aria-label="pot" value="' + v.pot + '">${button}'; };
+main.onchange = async (e) => { await post({ ...v, [e.target.id]: e.target.value }); location.reload(); }; main.onclick = () => {};`);
+    const [closed, reloads, clicked, both, gone] = await Promise.all([slowly(`${QUEUE.replace("draw(); }); };", "location.reload(); }); };")}`, { leaves: true }), again(""), again('<button id="water">Water</button>'), slowly(list, { pages: ["/", "/b"] }),
+      slowly(`const draw = () => { main.innerHTML = '<input id="name" aria-label="name" value="' + v.name + '">'; }; main.onchange = async (e) => { await post({ name: e.target.value }); };
+main.oninput = () => { location.href = "/elsewhere?" + Math.random(); };`)]);
+    expect(closed).toContainEqual(expect.stringMatching(/^\/: (nothing was|its fields alone could not be) tried on a slow server: /));
+    expect([reloads, clicked]).toEqual([[expect.stringMatching(/^\/: nothing was tried on a slow server: .* the page goes elsewhere/)], [expect.stringMatching(/^\/: nothing was tried on a slow server: .*"Water" cannot be clicked/)]]);
+    expect(both).toEqual(['/b: on a slow server, what is typed in #add just after a click on "Water" is not saved']);
+    expect(gone).toEqual(["/: nothing was tried on a slow server: once its fields are filled, the page goes elsewhere or never stops sending"]);
+  }, 300_000);
+
+  live("says so when the app answers from another process, that nothing slows", async () => {
+    const root = garden(), dir = join(root, "src", "node");
+    writeFileSync(join(dir, "real.ts"), readFileSync(join(dir, "server.ts"), "utf8"));
+    writeFileSync(join(dir, "server.ts"), `import { fork } from "node:child_process"; void process.env.GARDEN_DB; fork(new URL("./real.ts", import.meta.url), process.argv.slice(2));`);
+    expect(await probeApp({ root, env: ENV, slow: true })).toEqual([expect.stringContaining("this app's server cannot be slowed")]);
+  }, 300_000);
+
+  it("holds a loss for sure only when every hurried run loses what every calm one keeps", () => {
+    const run = (stored: boolean, shown = false) => new Map([["a", { name: "#a", stored, shown }]]);
+    expect(lostBetween([run(false), run(false)], [run(true), run(true)])).toEqual({ stored: ["#a"], shown: [] });
+    expect(lostBetween([run(false), run(false)], [run(false, true), run(false, true)])).toEqual({ stored: [], shown: ["#a"] });
+    for (const [hurried, calm] of [[[run(false), run(true)], [run(true)]], [[run(false)], [run(true), run(false)]], [[run(false)], []], [[run(false)], [new Map()]], [[run(false, true)], [run(false, true)]]] as const)
+      expect(lostBetween(hurried, calm)).toEqual({ stored: [], shown: [] });
+  });
+});
+
 describe("its pages tried", () => {
   live("names the button that empties what was typed, and nothing once the page keeps it", async () => {
     expect(await probeApp({ root: garden({ keep: false }), env: ENV })).toEqual(['/: a click on "Water" empties what was typed in #name']);
@@ -329,6 +427,11 @@ f.oninput = () => { sessionStorage.kept = f.value; }; document.querySelector("ma
     // held to this machine's own time without the save: a request thought unanswered costs ten seconds a button
     const without = await took("");
     expect(await took('await fetch("/plants", { method: "POST", body: "{}" });')).toBeLessThan(1.5 * without + 10_000);
+  }, 300_000);
+
+  live("waits for a page drawn from a late answer", async () => {
+    const page = `setTimeout(() => { document.querySelector("main").innerHTML = '<input id="note" aria-label="note"><button>Go</button>'; document.querySelector("button").onclick = () => { document.getElementById("note").value = ""; }; }, 1500);`;
+    expect(await probeApp({ root: answering(page), env: ENV })).toEqual(['/: a click on "Go" empties what was typed in #note']);
   }, 300_000);
 
   live("sees a loss at any button of a page that saves as one types, each load filled anew", async () => {

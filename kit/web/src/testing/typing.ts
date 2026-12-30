@@ -107,8 +107,8 @@ export function reachable(scope?: string, resets: readonly string[] = []): strin
 })()`;
 }
 
-/** In the page: every field in reach filled as someone would (its input and change events sent), with other values at each round. */
-export function fillAll(scope?: string, round = 0): string {
+/** In the page: every field in reach filled as someone would (its input and change events sent), with other values at each round, `gapMs` between two. */
+export function fillAll(scope?: string, round = 0, gapMs = 50): string {
   return `(async () => {${REACH(scope)}
   const letter = (k) => String.fromCharCode(97 + k % 26); // no figure: any request holds one
   const round = ${round}, two = (k) => String(k).padStart(2, '0'), day = two(3 + round % 25), minute = two((7 + round) % 60);
@@ -127,7 +127,7 @@ export function fillAll(scope?: string, round = 0): string {
     else if (e.type === 'number') {
       // a number of the field's own range that no other field holds, as far as the range allows
       const step = Number(e.step) || 1, min = e.min === '' ? 0 : Number(e.min), max = e.max === '' ? Infinity : Number(e.max);
-      let v = min + step * (30 + n + round); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v = v - step >= min ? v - step : v + step <= max ? v + step : v;
+      let v = min + step * (30 + n + round % 40); if (v > max) v = max; if (Math.abs(v - Number(was)) < step / 2) v = v - step >= min ? v - step : v + step <= max ? v + step : v;
       v = Number(v.toFixed(9)); // 4.3 and not 4.300000000000001, which an app rightly gives back as 4.3
       set(e, 'value', String(v));
     } else {
@@ -142,7 +142,7 @@ export function fillAll(scope?: string, round = 0): string {
     typed.push({ ...place, type: e.tagName === 'SELECT' ? 'select' : e.type, was, v });
     for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true }));
     // No one changes two fields in the same instant: the page takes this one, up to its next frame, before the next.
-    await new Promise((r) => { setTimeout(r, 50); requestAnimationFrame(() => setTimeout(r, 0)); });
+    await new Promise((r) => { setTimeout(r, ${gapMs}); if (${gapMs} <= 50) requestAnimationFrame(() => setTimeout(r, 0)); });
   }
   return typed.length;
 })()`;
@@ -168,6 +168,35 @@ export function readBack(scope?: string, typed?: readonly Filled[]): string {
   const on = window.__hubTyped.map((t) => { const e = at(t); return e && shown(e) ? { t, now: valueOf(e) } : null; }).filter(Boolean);
   const bare = ({ t, now }) => now !== t.v && (now === t.was || now === '');
   return { bridged: window.__hubClicks.bridged || [], emptied: on.filter(bare).map((x) => x.t), held: on.filter((x) => !bare(x)).map((x) => x.t) };
+})()`;
+}
+
+/** In the page: the button of that action as unit 0, or the one in its place when its words have turned (« Water », « Dry »). False when there is none. */
+export function pick(scope: string | undefined, action: string, place: string): string {
+  return `(() => {${REACH(scope)}
+  const all = reach(${JSON.stringify(BUTTONS)}), gives = new RegExp(${JSON.stringify(GIVES_UP)}, 'i');
+  const e = all.find((x) => actionOf(x) === ${JSON.stringify(action)}) || all.find((x) => path(x) === ${JSON.stringify(place)} && !gives.test(words(x)));
+  window.__hubClicks.units = [e];
+  return !!e;
+})()`;
+}
+
+/** In the page: what each field in reach holds, by the place that says which one it is. */
+export function valuesNow(scope?: string): string {
+  return `(() => {${REACH(scope)} return fields().map((e) => [JSON.stringify(Object.values(whereIs(e))), valueOf(e)]); })()`;
+}
+
+/** In the page: whether each value typed is there, in its own field or, for a text that no other round types, anywhere (a form's line in its list). */
+export function readKept(scope: string | undefined, typed: readonly Filled[]): string {
+  return `(() => {${REACH(scope)}
+  const own = document.body.cloneNode(true);
+  for (const e of own.querySelectorAll('script,style,template')) e.remove();
+  const all = own.textContent + ' ' + [...document.querySelectorAll('input,textarea')].map((e) => e.value).join(' ');
+  return ${JSON.stringify(typed)}.map((t) => {
+    const e = at(t);
+    if (e && valueOf(e) === t.v) return true;
+    return typeof t.v === 'string' && t.v.includes('typed') && new RegExp(t.v.split('.').join('[.]') + '(?![0-9])').test(all);
+  });
 })()`;
 }
 
