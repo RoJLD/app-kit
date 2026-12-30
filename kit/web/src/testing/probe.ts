@@ -283,11 +283,13 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
   let sessionId: string | undefined;
   const sent: (Sent & { id: string; done: boolean })[] = []; // what the page sent, for the typing pass (Network is on for it alone)
   let asked = false; // the page asked before it was left
+  let loading = false; // the tab is loading a document
   const events = { nav: 0, dialog: 0, download: 0, chooser: 0 };
   const listener = (msg: CdpEvent) => {
     onTarget(msg);
     if (msg.sessionId !== sessionId) return;
     if ((msg.method === "Page.frameRequestedNavigation" || msg.method === "Page.frameStartedLoading") && msg.params.frameId === targetId) events.nav++;
+    if ((msg.method === "Page.frameStartedLoading" || msg.method === "Page.frameStoppedLoading") && msg.params.frameId === targetId) loading = msg.method === "Page.frameStartedLoading";
     if (msg.method === "Page.javascriptDialogOpening") {
       // « Leave this page? » is answered yes, or the probe could never load the page again; any other dialog is refused.
       const leaving = msg.params.type === "beforeunload";
@@ -428,7 +430,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
             await sleep(opts.settleMs); await rest();
             return "again";
           }
-          if (Date.now() - t0 > 5000) return "left";
+          if (Date.now() - t0 > (st && st.path !== from ? 5000 : opts.timeoutMs)) return "left"; // the same page may load late
           await sleep(50);
         }
       };
@@ -447,7 +449,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };
-      row.typing = await typingPass({ ev, load, rest, where, click, sent, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs, onStart: (found) => { row.typing = found; hooks.started?.(row); } });
+      row.typing = await typingPass({ ev, load, rest, where, click, sent, loading: () => loading, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs, onStart: (found) => { row.typing = found; hooks.started?.(row); } });
       await s("Network.disable");
       if (opts.typing === "only") return row;
       if (row.typing.clicked) units = await load();

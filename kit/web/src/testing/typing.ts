@@ -46,6 +46,8 @@ interface Pass {
   where: () => Promise<"same" | "again" | "left" | "asked">;
   click: () => Promise<boolean>;
   sent: (Sent & { done?: boolean })[];
+  /** Whether the page is loading another document, itself included. */
+  loading?: () => boolean;
   scope: string | undefined;
   resets: readonly string[] | undefined;
   budgetMs: number;
@@ -61,6 +63,9 @@ export const ANSWER_MS = 40_000;
 const SILENT_MS = 600;
 /** What an answer changes on the page is drawn within this long. */
 const DRAWN_MS = 250;
+// Both are counted in the page's own time, a turn after another: a busy machine may give a page nothing to run for longer
+// than that, and a page that had not run yet was taken for one that had nothing left to do (a loss then went unsaid).
+const TURN_MS = 50;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The buttons that give up what is typed, by their first word (the apps' French, and English). */
@@ -187,7 +192,7 @@ export function lostOf(emptied: readonly Filled[], sent: readonly Sent[]): Fille
  * when it could not be clicked; sent holds the requests of the page, emptied before each click. An error on the way cuts
  * the pass short (partial): what was found before it is kept, and the caller's other passes go on.
  */
-export async function typingPass({ ev, load, rest, where, click, sent, scope, resets, budgetMs, onStart, answerMs = ANSWER_MS }: Pass): Promise<Typing> {
+export async function typingPass({ ev, load, rest, where, click, sent, loading = () => false, scope, resets, budgetMs, onStart, answerMs = ANSWER_MS }: Pass): Promise<Typing> {
   const started = Date.now();
   const { fields, buttons }: { fields: number; buttons: { action: string; text: string; path: string; givesUp: boolean }[] } = await ev(reachable(scope, resets));
   const out: Typing = { fields, clicked: 0, lost: [], skipped: buttons.filter((b) => b.givesUp).map((b) => b.text) };
@@ -228,10 +233,11 @@ export async function typingPass({ ev, load, rest, where, click, sent, scope, re
       const waiting = () => sent.some((q) => q.done === false);
       const here = () => now === "same" || now === "again"; // eslint-disable-line @typescript-eslint/no-unnecessary-condition
       const t0 = Date.now(), over = t0 + Math.min(waitMs, answerMs / 3);
-      let found = await look(), seen = sent.length, last = waiting() ? t0 : 0;
-      while (here() && Date.now() < over && (waiting() || Date.now() - (last || t0) < (found.length ? SILENT_MS : last ? DRAWN_MS : 0))) {
-        await sleep(50);
-        if (waiting() || sent.length !== seen) { seen = sent.length; last = Date.now(); }
+      const busy = () => waiting() || loading();
+      let answered = sent.length > 0 || busy(), found = await look(), seen = sent.length, quiet = 0; // read before the look: an answer may come during it
+      while (here() && Date.now() < over && (busy() || quiet < (found.length ? SILENT_MS : answered ? DRAWN_MS : 0))) {
+        await ev(`new Promise((r) => setTimeout(r, ${TURN_MS}))`).catch(() => sleep(TURN_MS)); // between two documents: our time
+        if (busy() || sent.length !== seen) { seen = sent.length; answered = true; quiet = 0; } else quiet += TURN_MS;
         found = await look();
       }
       const never = waiting() && Date.now() >= over;

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { typingPass } from "../src/testing/typing.ts";
 import { findBrowser, linesOf, probeApp, removeStaleStores, startApp, withoutComments } from "../src/testing/pages.ts";
 
 const PAGE = (keep: boolean) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Garden</title></head><body><main></main><script>
@@ -301,6 +302,22 @@ main.onclick = async (e) => { if (!e.target.closest("button")) return; ${first} 
       tried("", 'main.append("Saved"); await wait(100); location.reload();'), tried("sessionStorage.clear();", "location.reload();")]);
     expect([said, left, kept, reloaded]).toEqual([lost, lost, [], lost]);
   }, 300_000);
+
+  it("waits in the page's own time: a page that a busy machine has not run yet is not taken for one that is done", async () => {
+    // Each reading takes longer than the pass waits for a page to draw, and this page empties its field two turns after the answer.
+    const field = { name: "#name", type: "text", was: "", v: "typed" }, sent: { body: string; ok: boolean; done: boolean }[] = [];
+    let turns = 0;
+    const ev = async (expression: string): Promise<unknown> => {
+      if (expression.includes("new Map()")) return { fields: 1, buttons: [{ action: "go", text: "Go", path: "button", givesUp: false }] };
+      if (expression.includes("__hubClicks.units")) return { found: true, typed: [field], emptied: [] };
+      if (expression.includes("bridged")) { await new Promise((r) => setTimeout(r, 300)); if (sent[0]) sent[0].done = true; return turns > 2 ? { bridged: [], emptied: [field], held: [] } : { bridged: [], emptied: [], held: [field] }; }
+      if (expression.startsWith("new Promise")) turns++;
+      return 1;
+    };
+    const nothing = () => Promise.resolve();
+    const said = await typingPass({ ev, load: nothing, rest: nothing, where: () => Promise.resolve("same"), click: () => { sent.push({ body: "{}", ok: true, done: false }); return Promise.resolve(true); }, sent, scope: undefined, resets: undefined, budgetMs: 30_000 });
+    expect(said.lost).toEqual([{ button: "Go", path: "button", fields: ["#name"] }]);
+  }, 30_000);
 
   live("says what it found when the time runs out", async () => {
     const page = `const main = document.querySelector("main"), draw = () => { main.innerHTML = '<input id="name" aria-label="name">' + Array.from({ length: 16 }, (_, i) => "<button>B" + String.fromCharCode(65 + i) + "</button>").join(""); }; draw();
