@@ -31,7 +31,9 @@ export class BodyError extends Error {
  *   over `unit`, then triangles as uint16, piece after piece, all base64
  * @typedef {{ source: string, licence: string, url?: string }} Credit
  * @typedef {{ couche: string, nom: string, corps: string, fichier: string, pieces: number, credits: Credit[],
- *   manque?: Record<string, string[]> }} Layer one layer of one body, as the index names it
+ *   pieces_fichier?: number, manque?: Record<string, string[]>, note?: string }} Layer one layer of one body, as the
+ *   index names it. `pieces` is what it draws as meant; `pieces_fichier`, where it differs, what the file really holds
+ *   (an organ drawn whole beside its own segments, which an app draws one or the other of), and `note` says why
  * @typedef {{ version: string, format?: string, couches: Layer[] }} Index couches.json, beside the layers
  * @typedef {{ en: string, n: string, group: string | null, key: string | null, depth: number | null,
  *   source: string | null, mirrored: boolean, positions: Float32Array, index: Uint16Array }} Piece a piece decoded,
@@ -64,13 +66,27 @@ export function readBody(doc) {
     if (!isCount(p.f) || p.f === 0 || p.f % 3 !== 0) throw new BodyError(`${where}.f is its triangle indices, a multiple of three`);
     if (p.r !== undefined && p.r !== 1) throw new BodyError(`${where}.r is 1 or absent`);
   });
-  const ids = new Set(body.parts.map((p) => p.en));
-  if (ids.size !== body.parts.length) throw new BodyError("two pieces share one id: en is a piece's id, so it is said once");
   return /** @type {Body} */ (doc);
 }
 
 /** How many bytes a layer's pieces take: six per point, two per index. */
 export const bytesOf = (/** @type {Body} */ body) => body.parts.reduce((n, p) => n + p.v * 6 + p.f * 2, 0);
+
+/**
+ * The parts of each id, in the layer's order. An id names a piece, and a layer may hold that piece in more than one
+ * part (a ligament drawn in two), so a rule written on an id reaches every part of it.
+ * @param {{ en: string }[]} parts
+ * @returns {Map<string, { en: string }[]>}
+ */
+export function byId(parts) {
+  /** @type {Map<string, { en: string }[]>} */
+  const ids = new Map();
+  for (const part of parts) {
+    const kept = ids.get(part.en);
+    if (kept) kept.push(part); else ids.set(part.en, [part]);
+  }
+  return ids;
+}
 
 /** How many pieces a layer draws: its parts, and once more each one whose left half is a mirror. */
 export const piecesOf = (/** @type {Body} */ body) => body.parts.length + body.parts.filter((p) => p.r === 1).length;

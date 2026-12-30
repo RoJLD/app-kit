@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BodyError, bodiesOf, bytesOf, creditsOf, decode, FORMAT, found, layersOf, licencesOf, mirrorX, missingOf, piecesOf,
+  BodyError, bodiesOf, byId, bytesOf, creditsOf, decode, FORMAT, found, layersOf, licencesOf, mirrorX, missingOf, piecesOf,
   readBody, readIndex, type Body, type Index, type Part,
 } from "../src/client/corps.js";
 
@@ -56,7 +56,15 @@ describe("a layer's file", () => {
     expect(() => readBody({ ...doc, parts: [] })).toThrow(/at least one piece/);
     expect(() => readBody({ ...doc, parts: [{ ...doc.parts[0]!, f: 7 }] })).toThrow(/multiple of three/);
     expect(() => readBody({ ...doc, parts: [{ ...doc.parts[0]!, en: " " }] })).toThrow(/stable id/);
-    expect(() => readBody({ ...doc, parts: [doc.parts[0]!, { ...doc.parts[1]!, en: doc.parts[0]!.en }] })).toThrow(/share one id/);
+    expect(readBody({ ...doc, parts: [doc.parts[0]!, { ...doc.parts[1]!, en: doc.parts[0]!.en }] }).parts).toHaveLength(2);
+  });
+
+  it("holds a piece in more than one part when an id is said twice, and gathers them", () => {
+    const doc = layer();
+    const twice = readBody({ ...doc, parts: [doc.parts[0]!, { ...doc.parts[1]!, en: doc.parts[0]!.en }] });
+    expect([...byId(twice.parts).keys()]).toEqual(["Deltoid muscle"]); // one ligament drawn in two parts, say
+    expect(byId(twice.parts).get("Deltoid muscle")).toHaveLength(2);
+    expect([...byId(doc.parts).keys()]).toEqual(["Deltoid muscle", "Rectus abdominis muscle"]);
   });
 
   it("is decoded into the arrays three.js takes, in metres", () => {
@@ -90,6 +98,7 @@ describe("a layer's file", () => {
 describe("the index beside the layers", () => {
   it("is read, and says what is wrong with it", () => {
     expect(readIndex(index)).toBe(index);
+    expect(readIndex({ ...index, couches: [{ ...index.couches[0]!, pieces_fichier: 523, note: "le foie entier est là aussi" }] }).couches[0]!.pieces_fichier).toBe(523);
     expect(bodiesOf(index)).toEqual(["homme", "femme"]);
     expect(layersOf(index, "homme").map((l) => l.couche)).toEqual(["muscles", "os"]);
     expect(() => readIndex({ ...index, version: "" })).toThrow(/version/);
