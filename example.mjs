@@ -2,13 +2,15 @@
 // itself, so the two never differ.
 //
 //   node example.mjs ../books-example
+//   node example.mjs ../garden-example --full-window     # a garden whose plan fills the window (docs/plein-ecran)
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createApp, Refused } from "./create.mjs";
 
-const GUIDE = join(dirname(fileURLToPath(import.meta.url)), "docs", "getting-started.md");
+const DOCS = join(dirname(fileURLToPath(import.meta.url)), "docs");
+const GUIDE = join(DOCS, "getting-started.md");
 
 /**
  * Applies the guide's blocks to an app: « new » writes a file, « after » finds the block's first line in one and adds the
@@ -32,11 +34,22 @@ export function followGuide(root) {
   return steps.length;
 }
 
+/** Makes the garden: a new app, the page of docs/plein-ecran in the place of its own, kept by its service worker. */
+export function makeGarden(folder, port) {
+  const root = createApp({ id: "potager", folder, name: "Potager", colour: "#3f7d3a", ...(port ? { port } : {}) });
+  cpSync(join(DOCS, "plein-ecran"), join(root, "web"), { recursive: true });
+  const worker = join(root, "web", "sw.js"), text = readFileSync(worker, "utf8"), files = '"/ui/tokens.css", ';
+  assert.equal(text.split(files).length, 2, "the service worker's list has changed");
+  writeFileSync(worker, text.replace(files, `${files}"/ui/stage.css", "/ui/stage.js", `));
+  return root;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
-    if (process.argv.length !== 3) throw new Refused("usage: node example.mjs <new folder>");
-    const root = createApp({ id: "books", folder: process.argv[2], name: "Books" });
-    followGuide(root);
+    const [folder, option, ...more] = process.argv.slice(2);
+    if (!folder || folder.startsWith("--") || more.length || (option && option !== "--full-window")) throw new Refused("usage: node example.mjs <new folder> [--full-window]");
+    const root = option ? makeGarden(folder) : createApp({ id: "books", folder, name: "Books" });
+    if (!option) followGuide(root);
     console.log(`${root} is ready. In that folder: pnpm install, then pnpm start.`);
   } catch (e) {
     if (!(e instanceof Refused)) throw e;

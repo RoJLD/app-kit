@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "kind": "hubui.look/v1",
+  "id": "potager",
+  "name": "Potager",
+  "palettes": [
+    {
+      "id": "printemps",
+      "name": "Printemps"
+    },
+    {
+      "id": "automne",
+      "name": "Automne"
+    }
+  ]
+}

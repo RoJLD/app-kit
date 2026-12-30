@@ -106,6 +106,26 @@ pnpm icons                     # l'icône, de la même couleur
 Monte ensuite `VERSION` dans `web/sw.js`. Les couleurs font qu'on reconnaît l'app. Ce qu'elle a d'à elle (ses dessins, ses mots,
 ce que montre son premier écran) reste à faire : le contrôle ne le voit pas.
 
+## Un écran dont le contenu remplit la fenêtre
+
+Une carte, un plan, une vue 3D ou une photo perd sa force dans un cadre, à côté d'un long panneau gris. Le kit a une mise en page
+où le contenu est la page. Le reste flotte dessus. `node example.mjs ../potager --full-window` fait un potager qui s'en sert.
+
+| Pièce | Ce qu'elle fait |
+|---|---|
+| `ui-stage`, `ui-stage-view` | le contenu va d'un bord à l'autre ; sur un téléphone, il prend le haut et le détail vient dessous |
+| `ui-stage-plate`, `ui-stage-dock` | le nom en haut, les quelques commandes toujours utiles en bas |
+| `ui-stage-sheet`, `ui-parts` | le détail dans une feuille, et un raccourci par partie à la place d'un panneau à faire défiler |
+| `ui-portraits`, `hubui.portrait` | des listes où l'on reconnaît chaque chose à son image, ou à son initiale en attendant |
+| `hubui.look.follow(palette)` | les couleurs suivent ce qu'on montre : une saison, un lieu. La personne peut en choisir d'autres, et son choix gagne |
+| `hubui.stage(change)` | ce qui reste visible du contenu, pour centrer un dessin ou une caméra dedans |
+
+Les pièces sont dans `ui/stage.css` et `ui/stage.js`, à charger après `ui/base.css` et à ajouter au `SHELL` de `web/sw.js`. Une app
+faite avant copie ces deux fichiers et `ui/look.js`.
+
+Ce n'est pas la mise en page de toutes les apps. Une liste de courses ou un budget n'ont rien à mettre en plein écran : garde la page
+simple, avec `ui-portraits` si ses choses ont un visage. Cinq raccourcis au plus, sinon on ne les lit plus.
+
 ## Quand s'en servir
 
 - **En écrivant**, à la main ou avec une IA : lire les deux listes de questions, puis lancer le contrôle.

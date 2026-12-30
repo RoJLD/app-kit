@@ -1,0 +1,99 @@
+/* The hub kit's page whose content fills the window (kit 0.98.0): a map, a plan, a 3D view, a picture. What one holds
+   floats on it, so the page is never a grey panel with a picture beside it. Optional: load it after base.css, and
+   stage.js for what moves. Every rule sits in :where(), on the tokens: the colours are the app's (web/look.css).
+
+     <body class="ui-stage">
+       <header class="ui-stage-plate"><h1>Potager</h1></header>       the name, on the bar's colours, at the top
+       <main class="ui-stage-view">…</main>                           the content, edge to edge
+       <div class="ui-stage-dock"><div class="seg">…</div></div>      the few commands always at hand, at the bottom
+       <aside class="ui-stage-sheet">                                 the rest, in parts
+         <nav class="ui-parts" aria-label="Parties"><a href="#beds">Planches</a> …</nav>
+         <section><h2 id="beds">Planches</h2><ul class="ui-portraits">…</ul></section> …
+       </aside>
+     </body>
+
+   The sheet may be left out. Under 860 px the content takes the top of the page and the sheet comes under it. */
+
+/* ---- The frame: one grid, the content under the three others. */
+:where(body.ui-stage) {
+  --ui-stage-edge: var(--ui-space-4); --ui-stage-sheet: 372px;
+  --ui-stage-shadow: 0 2px 4px rgba(0, 0, 0, 0.14), 0 10px 28px rgba(0, 0, 0, 0.2);
+  box-sizing: border-box; position: relative; height: 100dvh; overflow: hidden;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+:where(body.ui-stage:has(> .ui-stage-sheet)) { grid-template-columns: minmax(0, 1fr) calc(var(--ui-stage-sheet) + var(--ui-stage-edge)); }
+html:has(> body.ui-stage) { --ui-float-room: 0px; --ui-float-room-top: 0px; }
+:where(.ui-stage-view) { grid-area: 1 / 1 / 2 / -1; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+:where(.ui-stage-view > :is(canvas, svg, img, video)) { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+:where(.ui-stage-view > :is(img, video)) { object-fit: cover; }
+:where(.ui-stage-plate, .ui-stage-dock, .ui-stage-sheet) { position: relative; z-index: 2; box-sizing: border-box; min-width: 0; }
+
+:where(.ui-stage-plate) {
+  grid-area: 1 / 1; place-self: start; max-width: calc(100% - 2 * var(--ui-stage-edge)); margin: var(--ui-stage-edge);
+  display: flex; align-items: center; gap: var(--ui-space-3); padding: var(--ui-space-2) var(--ui-space-4);
+  background: var(--ui-bar, var(--ui-panel)); color: var(--ui-on-bar, var(--ui-ink));
+  border-radius: 20px; box-shadow: var(--ui-stage-shadow);
+}
+:where(.ui-stage-plate h1) { margin: 0; font-size: var(--ui-text-lg); }
+:where(.ui-stage-plate p) { margin: 0; font-size: var(--ui-text-sm); }
+:where(.ui-stage-plate :focus-visible) { outline-color: currentColor; }
+
+:where(.ui-stage-dock) {
+  grid-area: 1 / 1; place-self: end center; max-width: calc(100% - 2 * var(--ui-stage-edge)); margin: var(--ui-stage-edge);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ui-space-2); pointer-events: none;
+}
+:where(.ui-stage-dock > *) { pointer-events: auto; background: var(--ui-panel); border: 0; border-radius: 18px; box-shadow: var(--ui-stage-shadow); }
+:where(.ui-stage-dock > .seg) { flex-wrap: wrap; gap: var(--ui-space-1); padding: 6px; overflow: visible; }
+:where(.ui-stage-dock > .seg > button) { flex: 1 1 auto; border: 0; border-radius: 12px; background: none; font-weight: 600; }
+:where(.ui-stage-dock > .seg > button:hover) { background: var(--ui-bg); }
+:where(.ui-stage-dock > .seg > button[aria-pressed="true"]) { background: var(--ui-primary, var(--ui-accent)); color: var(--ui-on-primary, var(--ui-on-accent)); }
+/* The status chip keeps the bottom's start corner: the commands stand above it, and the sheet ends above the devkit's bar. */
+:where(html:has(.ui-status):not([data-float-chip^="t"]) .ui-stage-dock) { margin-block-end: calc(var(--ui-stage-edge) + 38px); }
+:where(html:has(.hk-bar:not([hidden])):not([data-float-bar^="t"]) .ui-stage-sheet) { padding-block-end: 76px; }
+
+/* ---- The sheet, and its parts one touch away in place of a long panel to scroll. */
+:where(.ui-stage-sheet) {
+  grid-area: 1 / 2; margin: var(--ui-stage-edge) var(--ui-stage-edge) var(--ui-stage-edge) 0; padding: 0 18px 18px; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--ui-panel); color: var(--ui-ink); border-radius: 22px; box-shadow: var(--ui-stage-shadow);
+  scroll-padding-block-start: 76px; scrollbar-width: thin; scrollbar-color: var(--ui-rule) transparent;
+}
+:where(.ui-stage-sheet > section) { padding-block: var(--ui-space-5); }
+:where(.ui-stage-sheet > section + section) { border-top: 1px solid var(--ui-line); }
+:where(.ui-stage-sheet > section > h2) { font-size: 1.0625rem; }
+:where(.ui-parts) { position: sticky; top: 0; z-index: 2; display: flex; gap: 2px; padding: var(--ui-space-2) 0; background: var(--ui-panel); border-bottom: 1px solid var(--ui-line); }
+:where(.ui-stage-sheet > .ui-parts) { margin-inline: -18px; padding-inline: 10px; }
+:where(.ui-parts > a) {
+  flex: 1 1 0; min-width: 0; min-height: 48px; display: grid; place-content: center; justify-items: center; gap: 2px; border-radius: 12px;
+  color: var(--ui-mute); font-size: 0.8125rem; text-decoration: none; overflow-wrap: anywhere; text-align: center;
+}
+:where(.ui-parts > a:hover) { color: var(--ui-ink); }
+:where(.ui-parts > a[aria-current="true"]) { background: var(--ui-bg); color: var(--ui-ink); font-weight: 600; }
+:where(.ui-parts svg) { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- A list whose things are recognised by their picture. <li><button aria-pressed>portrait, name</button> [a command]</li> */
+:where(.ui-portraits) { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+:where(.ui-portraits > li) { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: 16px; background: var(--ui-bg); overflow: hidden; }
+:where(.ui-portraits > li > :is(button, a):first-child) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--ui-space-3); min-height: 72px; padding: 0 var(--ui-space-3) 0 0;
+  border: 0; border-radius: 16px; background: none; color: inherit; font: inherit; font-weight: 600; text-align: start; text-decoration: none; overflow-wrap: anywhere;
+}
+:where(.ui-portraits > li > :is(button, a):first-child:focus-visible) { outline-offset: -4px; }
+:where(.ui-portraits > li > :is(button, a):first-child:active) { background: color-mix(in oklab, var(--ui-ink) 12%, var(--ui-bg)); }
+:where(.ui-portraits > li > :is(button, a) + *) { margin-inline-end: 10px; }
+:where(.ui-portraits > li:has(> [aria-pressed="true"], > [aria-current="true"]))::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--ui-primary, var(--ui-accent)); border-radius: inherit; pointer-events: none; }
+:where(.ui-portraits small) { display: block; color: var(--ui-mute); font-size: var(--ui-text-sm); font-weight: 400; }
+:where(.ui-portrait) { width: 96px; height: 72px; display: grid; place-items: center; overflow: hidden; background: color-mix(in oklab, var(--ui-accent) 22%, var(--ui-panel)); color: var(--ui-ink); font-size: 1.75rem; font-weight: 700; }
+:where(.ui-portrait > img) { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+@media (max-width: 860px) {
+  :where(body.ui-stage) { height: auto; overflow: visible; }
+  :where(body.ui-stage, body.ui-stage:has(> .ui-stage-sheet)) { grid-template: minmax(380px, 72svh) auto / minmax(0, 1fr); }
+  :where(body.ui-stage:not(:has(> .ui-stage-sheet))) { grid-template-rows: 100svh; }
+  :where(.ui-stage-plate, .ui-stage-dock) { --ui-stage-edge: 10px; }
+  :where(body.ui-stage:has(> .ui-stage-sheet) > .ui-stage-dock) { margin-block-end: 32px; }
+  :where(.ui-stage-dock > .seg > button) { padding-inline: 10px; }
+  :where(.ui-stage-sheet) { grid-area: 2 / 1; margin: -22px 0 0; padding-block-end: 76px; overflow: visible; border-radius: 22px 22px 0 0; }
+  :where(.ui-stage-sheet > .ui-parts) { border-radius: 22px 22px 0 0; }
+  :where(.ui-stage-sheet > section > h2) { scroll-margin-block-start: 84px; }
+}
+@media print { :where(body.ui-stage) { display: block; height: auto; overflow: visible; } :where(.ui-stage-dock, .ui-parts) { display: none; } }
