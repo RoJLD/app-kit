@@ -1,5 +1,7 @@
 // The app's server started and stopped from this folder. Its process is recorded in data/server.json; only a process
-// whose command line names this folder's dist/server.js is ever stopped.
+// whose command line names this folder's dist/server.js is ever stopped. An update opens the app again while its icon may
+// be clicked: one start or stop at a time (inTurn), or the record of the server that answers is lost, and with it the
+// right to stop it, to open it and to update it.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,10 +77,48 @@ const SETTINGS = ["HUB_APP_COPIES", "HUB_NEWER_STORE"];
 export const serverEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([k]) => !k.toUpperCase().startsWith("HUB_") || SETTINGS.includes(k.toUpperCase())));
 
-/** Starts the server, on its own (no hub, no bus), and waits until it answers. */
-export async function startServer(cfg: AloneConfig, waitMs = 45_000): Promise<void> {
-  if (!existsSync(entryOf(cfg))) throw new Refused("dist/server.js is missing: run install.ps1 -Alone -Apply");
+/** Longer than a start and a stop on a busy Windows. */
+const TURN_MS = 120_000;
+
+/** Does the work while no other process of this kit starts or stops the server on this data. SQLite holds the turn: the
+ *  system gives it back when its process ends, however it ends. */
+async function inTurn<T>(cfg: AloneConfig, work: () => Promise<T>): Promise<T> {
   mkdirSync(join(cfg.root, "data"), { recursive: true });
+  const turn = new DatabaseSync(join(cfg.root, "data", "server.lock"));
+  try {
+    for (const end = Date.now() + TURN_MS; ; await sleep(100)) {
+      try {
+        turn.exec("BEGIN EXCLUSIVE");
+        break;
+      } catch (e) {
+        if (((e as { errcode?: number }).errcode ?? 0) % 256 !== 5) throw e; // not SQLITE_BUSY
+        if (Date.now() >= end) throw new Error("the app is being started or stopped by another command, which does not end: try again in a moment", { cause: e });
+      }
+    }
+    return await work();
+  } finally {
+    turn.close();
+  }
+}
+
+/** Starts the server, on its own (no hub, no bus), and waits until it answers. */
+export const startServer = (cfg: AloneConfig, waitMs?: number): Promise<void> => inTurn(cfg, () => start(cfg, waitMs));
+
+/** Starts the server when nothing answers. Says what answered when its turn came: "none", it started it; else it did
+ *  nothing, and the caller must look at whose it is before it shows a page. */
+export const openServer = (cfg: AloneConfig, exec: Exec, platform: string, waitMs?: number): Promise<"app" | "other" | "none"> =>
+  inTurn(cfg, async () => {
+    const who = await answering(cfg);
+    if (who === "none") {
+      await stop(cfg, exec, platform); // one that no longer answers
+      await start(cfg, waitMs);
+    }
+    return who;
+  });
+
+async function start(cfg: AloneConfig, waitMs = 45_000): Promise<void> {
+  if (!existsSync(entryOf(cfg))) throw new Refused("dist/server.js is missing: run install.ps1 -Alone -Apply");
+  if ((await answering(cfg)) !== "none") throw new Error(`the server did not start: something already answers on port ${cfg.port}`);
   const log = logOf(cfg);
   if (existsSync(log) && statSync(log).size > LOG_MAX) renameSync(log, `${log}.1`);
   const env = serverEnv(process.env);
@@ -115,7 +155,10 @@ async function released(store: string): Promise<void> {
 }
 
 /** Stops the server this folder started; false when there was none. */
-export async function stopServer(cfg: AloneConfig, exec: Exec = execFile, platform: string = process.platform): Promise<boolean> {
+export const stopServer = async (cfg: AloneConfig, exec: Exec = execFile, platform: string = process.platform): Promise<boolean> =>
+  existsSync(join(cfg.root, "data")) && (await inTurn(cfg, () => stop(cfg, exec, platform)));
+
+async function stop(cfg: AloneConfig, exec: Exec, platform: string): Promise<boolean> {
   const pid = await ownProcess(cfg, exec, platform);
   if (pid) {
     process.kill(pid);
