@@ -223,6 +223,25 @@ describe("open, stop and status", () => {
     expect(recorded()).toBe(await answers());
   });
 
+  it("shows no page of a program that takes the port while it waits its turn, and keeps the record of none", async () => {
+    mkdirSync(join(root, "data"), { recursive: true });
+    const turn = new DatabaseSync(join(root, "data", "server.lock"));
+    turn.exec("BEGIN EXCLUSIVE");
+    for (const [body, why] of [["hello", "another program uses port"], ['{"ok":true,"app":"garden"}', "started from another folder"]] as const) {
+      const opening = run("open");
+      await new Promise((r) => setTimeout(r, HERE === "win32" ? 6000 : 800)); // it has seen the port free, and waits
+      const s = await new Promise<Server>((ok) => { const made = createServer((_q, r) => r.end(body)).listen(port, "127.0.0.1", () => ok(made)); });
+      turn.exec("COMMIT");
+      expect(await opening).toBe(2);
+      expect(says()).toContain(why);
+      expect(shown).toEqual([]);
+      await new Promise<void>((ok) => { s.closeAllConnections(); s.close(() => ok()); });
+      turn.exec("BEGIN EXCLUSIVE");
+    }
+    turn.close();
+    expect(existsSync(join(root, "data", "server.json"))).toBe(false);
+  });
+
   it("keeps the record of the server that answers when two openings meet, as an icon clicked at the end of an update", async () => {
     slowServer();
     expect(await Promise.all([run("open", "--no-window"), run("open", "--no-window")])).toEqual([0, 0]);

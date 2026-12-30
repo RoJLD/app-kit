@@ -207,9 +207,10 @@ async function open(c: Context): Promise<void> {
   let who = await answering(cfg);
   // Another version's folder, on the same data: this one takes over.
   if (who === "app" && !hub && startedFrom(cfg) !== cfg.root && (await stopServer(cfg, c.exec, c.platform))) who = await answering(cfg);
+  // Another command may have started one meanwhile: whose it is, is asked of that one too.
+  if (who === "none") who = await openServer(cfg, c.exec, c.platform, c.waitMs);
   if (who === "other") throw new Refused(`another program uses port ${cfg.port}`);
-  if (who === "none") await openServer(cfg, c.exec, c.platform, c.waitMs);
-  else if (!hub && !(await ownProcess(cfg, c.exec, c.platform))) {
+  if (who === "app" && !hub && !(await ownProcess(cfg, c.exec, c.platform))) {
     throw new Refused(`${cfg.app} already runs on port ${cfg.port}, started from another folder or by hand: its data may not be this folder's. Stop it first.`);
   }
   say(`http://127.0.0.1:${cfg.port}/`);

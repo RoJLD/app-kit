@@ -104,12 +104,16 @@ async function inTurn<T>(cfg: AloneConfig, work: () => Promise<T>): Promise<T> {
 /** Starts the server, on its own (no hub, no bus), and waits until it answers. */
 export const startServer = (cfg: AloneConfig, waitMs?: number): Promise<void> => inTurn(cfg, () => start(cfg, waitMs));
 
-/** Starts the server when nothing answers; the one an other command has just started is kept. */
-export const openServer = (cfg: AloneConfig, exec: Exec, platform: string, waitMs?: number): Promise<void> =>
+/** Starts the server when nothing answers. Says what answered when its turn came: "none", it started it; else it did
+ *  nothing, and the caller must look at whose it is before it shows a page. */
+export const openServer = (cfg: AloneConfig, exec: Exec, platform: string, waitMs?: number): Promise<"app" | "other" | "none"> =>
   inTurn(cfg, async () => {
-    if ((await answering(cfg)) !== "none") return;
-    await stop(cfg, exec, platform); // one that no longer answers
-    await start(cfg, waitMs);
+    const who = await answering(cfg);
+    if (who === "none") {
+      await stop(cfg, exec, platform); // one that no longer answers
+      await start(cfg, waitMs);
+    }
+    return who;
   });
 
 async function start(cfg: AloneConfig, waitMs = 45_000): Promise<void> {
