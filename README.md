@@ -29,7 +29,7 @@ To see the finished app first: `node example.mjs ../books-example`.
 | Folder | What |
 |---|---|
 | `create.mjs` | makes an app, and brings the kit's later versions into it |
-| `example.mjs` | makes the finished app of the guide |
+| `example.mjs` | makes the finished app of the guide; with `--full-window`, a garden whose plan fills the window |
 | `kit/template-web/`, `kit/template/` | what a new app starts from: its server, its page, its tests, its CI |
 | `kit/template-service/` | the same without a page: `--template service` |
 | `kit/web/` | the shared code (`@hub/web-kit`), copied into each app: [its reference](kit/web/README.md) |

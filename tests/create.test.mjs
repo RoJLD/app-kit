@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createApp, Refused, updateApp } from "../create.mjs";
-import { followGuide } from "../example.mjs";
+import { followGuide, makeGarden } from "../example.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const work = mkdtempSync(join(tmpdir(), "app-kit-"));
@@ -52,6 +52,13 @@ test("a new app has colours of its own, from its id or from the one given", () =
     assert.throws(() => createApp({ id: "ok", folder: join(work, "never-look"), ...bad }), Refused, JSON.stringify(bad));
   }
   assert.equal(existsSync(join(work, "never-look")), false);
+});
+
+test("the garden is a new app with its own page, its colours and its files kept offline", () => {
+  const root = makeGarden(join(work, "garden"));
+  assert.match(textOf(root, "web/index.html"), /class="ui-stage"/);
+  assert.deepEqual(JSON.parse(textOf(root, "web/look.json")).palettes.map((p) => p.id), ["printemps", "automne"]);
+  for (const file of ["stage.css", "stage.js"]) { assert.ok(existsSync(join(root, "ui", file))); assert.ok(textOf(root, "web/sw.js").includes(`"/ui/${file}"`)); }
 });
 
 test("an app is made whole through a folder that is a link", () => {
