@@ -27,7 +27,7 @@ import { copyFromPlace, firstStart, place, readPlace, restore, type PlaceContext
 import { beginAsked, endAsked, faultOf, VersionMoved } from "./progress.ts";
 import { Hub, sameFolder } from "./hub.ts";
 import { Tailscale, type Resolve } from "./tailscale.ts";
-import { answering, ownProcess, startedFrom, startServer, stopServer } from "./server.ts";
+import { answering, openServer, ownProcess, startedFrom, stopServer } from "./server.ts";
 import { sayChoice } from "./signed.ts";
 import { applyUpdate, planUpdate, readJournal, recover } from "./update.ts";
 
@@ -208,10 +208,8 @@ async function open(c: Context): Promise<void> {
   // Another version's folder, on the same data: this one takes over.
   if (who === "app" && !hub && startedFrom(cfg) !== cfg.root && (await stopServer(cfg, c.exec, c.platform))) who = await answering(cfg);
   if (who === "other") throw new Refused(`another program uses port ${cfg.port}`);
-  if (who === "none") {
-    await stopServer(cfg, c.exec, c.platform); // one that no longer answers
-    await startServer(cfg, c.waitMs);
-  } else if (!hub && !(await ownProcess(cfg, c.exec, c.platform))) {
+  if (who === "none") await openServer(cfg, c.exec, c.platform, c.waitMs);
+  else if (!hub && !(await ownProcess(cfg, c.exec, c.platform))) {
     throw new Refused(`${cfg.app} already runs on port ${cfg.port}, started from another folder or by hand: its data may not be this folder's. Stop it first.`);
   }
   say(`http://127.0.0.1:${cfg.port}/`);

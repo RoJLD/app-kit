@@ -19,7 +19,7 @@ import { fetchKit, layKit, readKit } from "../src/alone/kit.ts";
 import { closeFolder, privateData } from "../src/alone/private.ts";
 import { ensurePython } from "../src/alone/python.ts";
 import { runSetup } from "../src/alone/setup.ts";
-import { ownProcess } from "../src/alone/server.ts";
+import { ownProcess, startServer } from "../src/alone/server.ts";
 import { certificateFolder, doorPort } from "../src/alone/certificate.ts";
 import { makeCertificate, putCertificate } from "./certificate.ts";
 
@@ -195,6 +195,51 @@ describe("open, stop and status", () => {
     rmSync(join(root, "dist"), { recursive: true });
     expect(await run("open")).toBe(2);
     expect(says()).toContain("install.ps1 -Alone -Apply");
+  });
+
+  // A server that says its own number, and takes its time to answer as a real one does.
+  const slow = 'const say = process.pid; await new Promise((r) => setTimeout(r, 1200));';
+  const answers = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string }).version;
+  const recorded = () => String((JSON.parse(readFileSync(join(root, "data", "server.json"), "utf8")) as { pid: number }).pid);
+  const slowServer = () => writeFileSync(join(root, "dist", "server.js"), server("one", slow).replace('version: "one"', "version: String(say)"));
+
+  it("leaves the record of the next server when the one it was starting is killed", async () => {
+    slowServer();
+    const cfg = readConfig(root, port);
+    const first = startServer(cfg, 20_000).then(() => "started", (e: Error) => e.message);
+    await vi.waitFor(() => recorded(), { timeout: 20_000, interval: 20 });
+    process.kill(Number(recorded()));
+    const next = startServer(cfg, 20_000);
+    expect(await first).toContain("the server did not start");
+    await next;
+    expect(recorded()).toBe(await answers());
+  });
+
+  it("starts no second server beside the one that is starting, whose record stays", async () => {
+    slowServer();
+    const cfg = readConfig(root, port);
+    const [first, second] = await Promise.allSettled([startServer(cfg, 20_000), startServer(cfg, 20_000)]);
+    expect([first.status, second.status]).toEqual(["fulfilled", "rejected"]);
+    expect(recorded()).toBe(await answers());
+  });
+
+  it("keeps the record of the server that answers when two openings meet, as an icon clicked at the end of an update", async () => {
+    slowServer();
+    expect(await Promise.all([run("open", "--no-window"), run("open", "--no-window")])).toEqual([0, 0]);
+    expect(recorded()).toBe(await answers());
+    expect(await run("open", "--no-window")).toBe(0);
+    expect(await run("stop")).toBe(0);
+    expect(await up()).toBe(false);
+  });
+
+  it("keeps the record of the next server when the one being opened is stopped", async () => {
+    slowServer();
+    const first = run("open", "--no-window");
+    await vi.waitFor(() => recorded(), { timeout: 20_000, interval: 20 });
+    expect(await run("stop")).toBe(0);
+    expect(await run("open", "--no-window")).toBe(0);
+    await first;
+    expect(recorded()).toBe(await answers());
   });
 
   it("never takes another program for its own server", async () => {

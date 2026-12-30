@@ -80,7 +80,7 @@ async function withOpening<T>(file: string, localUser: string, work: (s: ReturnT
 }
 
 /** What the kit itself keeps under data/, which stays on this computer. */
-const OURS = new Set(["alone.json", "backups", "bucket", "kit-replaced", "kit.json", "place", "place.json", "pnpm-lock.before", "server.json", "server.log", "server.log.1", "update-asked.json", "update.json", "update.log"]);
+const OURS = new Set(["alone.json", "backups", "bucket", "kit-replaced", "kit.json", "place", "place.json", "pnpm-lock.before", "server.json", "server.lock", "server.log", "server.log.1", "update-asked.json", "update.json", "update.log"]);
 
 /** An app installed a moment ago has no store yet: its first start makes it. */
 export async function firstStart({ cfg, waitMs, exec, platform }: PlaceContext): Promise<void> {
