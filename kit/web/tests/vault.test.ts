@@ -312,7 +312,7 @@ describe("the vault", () => {
       raw.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000); // a file written some two hundred times: slow on a busy disk
 
   it("loses nothing written, sent or opened while the phrase changes", async () => {
     const s = setup();

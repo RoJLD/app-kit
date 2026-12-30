@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launch, serve, type Cdp, type CdpEvent, type Mount } from "./browser.ts";
 import { phoneFaults } from "./phone.ts";
+import { slowPass, type Slow } from "./slow.ts";
 import { typingPass, type Sent, type Typing } from "./typing.ts";
 
 export type Step = { click: string } | { hover: string } | { follow: string } | { wait: number };
@@ -55,6 +56,10 @@ export interface ProbeRequest<P extends PageSpec = PageSpec> {
   /** true: the typing pass beside the clicks; "only": the typing pass alone. */
   typing?: boolean | "only";
   typing_budget_ms?: number;
+  /** The slow server's pass (./slow.ts) in place of the others: how long the server takes over a change. Needs Hooks.slow. */
+  slow_ms?: number;
+  /** That pass also closes the page as soon as its fields are filled. */
+  leaves?: boolean;
   shots?: { dir: string; full_page?: boolean };
 }
 /** What a caller adds to each page: scripts run before the page's own, expressions read at rest (a null one is left out). */
@@ -63,6 +68,8 @@ export interface Hooks<P extends PageSpec = PageSpec> {
   read?: (page: P) => Record<string, string>;
   /** The page's row as its typing pass starts, filled as it goes: what was found is kept when the run is cut short. */
   started?: (row: PageRow) => void;
+  /** Has the app's server take this long over each change from now on, 0 to answer at once. */
+  slow?: (ms: number) => Promise<void>;
 }
 interface Unit { i: number; kind: string; tag: string; why: string[]; interactive: boolean; text: string; path: string }
 export interface Kind { kind: string; tag: string; why: string[]; interactive: boolean; count: number; sampled: number; dead: number; outcome: string; text: string; path: string }
@@ -81,6 +88,7 @@ export interface PageRow {
   cut_menu?: string[];
   phone?: string[];
   typing?: Typing;
+  slow?: Slow;
   shot?: { file: string; sha256: string; width: number; height: number };
   shot_error?: string;
   [read: string]: unknown;
@@ -88,7 +96,7 @@ export interface PageRow {
 export interface ProbeAnswer { kind: string; ok: boolean; error?: string; browser: string | null; targets: { name: string; pages: PageRow[] }[]; shots?: { dir: string } }
 interface Options {
   theme: string; width: number; height: number; timeoutMs: number; phone: boolean; phoneFaults: boolean; settleMs: number; hoverMs: number; clickMs: number;
-  perKind: number; budgetMs: number; typing: boolean | "only"; typingMs: number; shots: { dir: string; fullPage: boolean; used: Set<string> } | null;
+  perKind: number; budgetMs: number; typing: boolean | "only"; typingMs: number; slowMs: number; leaves: boolean; shots: { dir: string; fullPage: boolean; used: Set<string> } | null;
 }
 type Point = { x: number; y: number; opened?: boolean; gone?: boolean; hidden?: boolean; covered?: boolean };
 
@@ -344,8 +352,16 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await sleep(100);
       }
     };
+    // The answer to « go to about:blank » comes before the page has gone, one that asks first above all, and a navigation asked meanwhile is never answered.
+    const emptied = async () => {
+      for (const t0 = Date.now(); !(await ev("location.href === 'about:blank'").catch(() => false));) {
+        if (Date.now() - t0 > 15_000) throw new Error(`${row.label}: the page did not go when left`);
+        await sleep(20);
+      }
+    };
     const load = async (): Promise<Unit[]> => {
       await s("Page.navigate", { url: "about:blank" });
+      await emptied();
       // A first visit each time: what a click before stored (a group left open, a view chosen) is cleared.
       // Through the page's own session, so the page's context is the one cleared (the browser's session clears the
       // default context's).
@@ -380,7 +396,9 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         await sleep(opts.settleMs);
       }
       await ev("(() => { const c = window.__hubClicks; return new Promise((r) => { const t0 = Date.now(); const k = () => (Date.now() - c.last > 200 || Date.now() - t0 > 2000) ? r(true) : setTimeout(k, 50); k(); }); })()");
-      const found = await ev(findUnits(page.scope, INTERACTIVE));
+      let found = await ev(findUnits(page.scope, INTERACTIVE));
+      // drawn from an answer that a busy machine gives late
+      for (const t0 = Date.now(); found.error && Date.now() - t0 < 10_000;) { await sleep(100); found = await ev(findUnits(page.scope, INTERACTIVE)); }
       if (found.error) throw new Error(`${row.label}: ${found.error}`);
       return found.units;
     };
@@ -413,7 +431,7 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
         row.shot = { file, sha256: createHash("sha256").update(png).digest("hex"), width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
       } catch (e) { row.shot_error = said(e); }
     }
-    if (opts.typing) {
+    if (opts.typing || opts.slowMs) {
       await s("Network.enable", { maxPostDataSize: 65536 });
       const rest = () => ev(`(() => { const c = window.__hubClicks; return new Promise((r) => { const t0 = Date.now(); const k = () => (Date.now() - c.last > 200 || Date.now() - t0 > 2000) ? r(true) : setTimeout(k, 40); k(); }); })()`);
       let from = ""; // the document clicked in
@@ -434,21 +452,40 @@ export async function probePage<P extends PageSpec>(cdp: Cdp, origin: string, sp
           await sleep(50);
         }
       };
-      const click = async (during: () => Promise<unknown>) => {
-        await rest();
-        asked = false;
-        from = await ev(`(${MARK} = true, location.origin + location.pathname)`);
+      const mark = async () => { asked = false; from = await ev(`(${MARK} = true, location.origin + location.pathname)`); };
+      const hit = async () => {
+        await mark();
         let pt: Point = await ev(pointFor(0, INTERACTIVE));
         if (pt.opened) { await sleep(opts.settleMs); pt = await ev(pointFor(0, INTERACTIVE)); }
         if (pt.gone || pt.hidden || pt.covered) return false;
         await s("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
         await s("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await s("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+        return true;
+      };
+      const click = async (during: () => Promise<unknown>) => {
+        await rest();
+        if (!(await hit())) return false;
         await sleep(opts.clickMs);
         for (const t0 = Date.now(); sent.some((q) => !q.done) && Date.now() - t0 < 3000;) { await during(); await sleep(50); }
         try { await rest(); } catch { /* the page was left */ }
         return true;
       };
+      if (opts.slowMs) {
+        if (!hooks.slow) throw new Error("slow_ms: nothing slows this server");
+        row.slow = await slowPass({ ev, rest, hit, sent, slow: hooks.slow, slowMs: opts.slowMs, scope: page.scope, resets: page.resets, leaves: opts.leaves, budgetMs: opts.typingMs,
+          load: async () => { await load(); await mark(); }, 
+          // the browser lets a page ask only once someone has touched it
+          leave: async () => {
+            asked = false;
+            await s("Runtime.evaluate", { expression: "1", userGesture: true });
+            await s("Page.navigate", { url: "about:blank" });
+            await emptied();
+            return asked;
+          },
+          here: async () => { const now = await where(); return now === "same" || now === "again"; }, onStart: (found) => { row.slow = found; hooks.started?.(row); } });
+        return row;
+      }
       row.typing = await typingPass({ ev, load, rest, where, click, sent, loading: () => loading, scope: page.scope, resets: page.resets, budgetMs: opts.typingMs, onStart: (found) => { row.typing = found; hooks.started?.(row); } });
       await s("Network.disable");
       if (opts.typing === "only") return row;
@@ -551,7 +588,7 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
   if (!req.browser || !existsSync(req.browser)) { answer.error = `no browser at ${req.browser || "(none given)"}`; return answer; }
   const opts: Options = { theme: req.theme || "light", width: req.width || 1280, height: req.height || 900, timeoutMs: req.timeout_ms || 20000,
     phone: !!req.phone_menu, phoneFaults: !!req.phone_faults, settleMs: req.settle_ms ?? 600, hoverMs: req.hover_ms ?? 120, clickMs: req.click_ms ?? 600, perKind: req.per_kind || 2, budgetMs: req.page_budget_ms || 120000,
-    typing: req.typing || false, typingMs: req.typing_budget_ms || 30000, shots: null };
+    typing: req.typing || false, typingMs: req.typing_budget_ms || 30000, slowMs: req.slow_ms ?? 0, leaves: !!req.leaves, shots: null };
   if (req.shots && req.shots.dir) {
     const dir = resolve(req.shots.dir);
     try { mkdirSync(dir, { recursive: true }); } catch (e) { answer.error = `shots: ${dir}: ${said(e)}`; return answer; }
@@ -589,7 +626,8 @@ export async function probe<P extends PageSpec>(req: ProbeRequest<P>, hooks: Hoo
       // Copies: the page under way still runs until the browser is closed, and would write its own end over what is given.
       answer.targets = structuredClone(answer.targets);
       const cut = structuredClone(current as PageRow | null);
-      if (cut?.typing) { cut.typing.partial ??= `cut short after ${cut.typing.clicked} click(s)`; answer.targets.at(-1)!.pages.push(cut); }
+      const pass = cut?.slow ?? cut?.typing;
+      if (cut && pass) { pass.partial ??= `cut short after ${pass.clicked} click(s)`; answer.targets.at(-1)!.pages.push(cut); }
     }
     finally { await cdp.close(); }
   } finally { clearTimeout(timer); }
