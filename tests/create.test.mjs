@@ -73,6 +73,8 @@ test("an app is made whole through a folder that is a link", () => {
 test("a service has no page", () => {
   const root = createApp({ id: "tiny-service", folder: join(work, "service"), template: "service" });
   assert.deepEqual(["web", "ui", "devkit", "migrations"].filter((d) => existsSync(join(root, d))), []);
+  // The tests that read a page or its look: they would fail wherever there is a browser.
+  assert.deepEqual(["pages", "states"].filter((t) => existsSync(join(root, "tests", `${t}.test.ts`))), []);
   assert.ok(existsSync(join(root, "src/node/server.ts")));
 });
 

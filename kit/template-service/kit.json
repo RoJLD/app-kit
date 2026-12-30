@@ -4,5 +4,5 @@
   "template": "service",
   "bucket": "data/bucket",
   "pieces": ["install", "bucket", "launch"],
-  "declined": ["devkit/", "ui/", "web/", "migrations/", "push.json", "src/node/push-keys.ts", "tests/alerts.test.ts", "tests/push.test.ts", "tests/pwa.test.ts", "tools/app.mjs", "tools/make-icons.mjs"]
+  "declined": ["devkit/", "ui/", "web/", "migrations/", "push.json", "src/node/push-keys.ts", "tests/alerts.test.ts", "tests/pages.test.ts", "tests/push.test.ts", "tests/pwa.test.ts", "tests/states.test.ts", "tools/app.mjs", "tools/make-icons.mjs"]
 }
