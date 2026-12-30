@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { clientAddress, isLoopback, peerAddress, rateLimit, type RateLimitOptions } from "../src/server/limit.ts";
+import { clientAddress, clientBlock, isLoopback, peerAddress, rateLimit, type RateLimitOptions } from "../src/server/limit.ts";
 import { buildServer } from "../src/server/node.ts";
 
 /** A connection's peer as @hono/node-server gives it (c.env.incoming.socket). */
@@ -25,6 +25,27 @@ describe("isLoopback", () => {
   it("knows this machine's addresses, IPv4, IPv6 and mapped", () => {
     for (const a of ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1", "::FFFF:127.0.0.1"]) expect(isLoopback(a)).toBe(true);
     for (const a of [undefined, "", "10.0.0.1", "192.168.1.2", "::ffff:10.0.0.1", "2001:db8::1", "1127.0.0.1"]) expect(isLoopback(a)).toBe(false);
+  });
+});
+
+describe("clientBlock", () => {
+  it("counts an IPv6 address with its /64, however it is written, and an IPv4 one alone", () => {
+    for (const a of ["2001:db8:0:7::1", "2001:DB8::7:ffff:1:2:3", "2001:0db8:0000:0007:1:2:3:4", "2001:db8:0:7::1%eth0", "2001:db8:0:7::10.0.0.1"]) expect(clientBlock(a)).toBe("2001:db8:0:7::/64");
+    expect(clientBlock("2001:db8:0:8::1")).toBe("2001:db8:0:8::/64");
+    expect(clientBlock("::1")).toBe("0:0:0:0::/64");
+    expect(clientBlock("1.2.3.4")).toBe("1.2.3.4");
+    expect(clientBlock("::ffff:1.2.3.4")).toBe("1.2.3.4");
+  });
+
+  it("leaves what is not an address as it is", () => {
+    for (const a of ["loopback", "unknown", "1::2::3", "1:2:3", "1:2:3:4:5:6:7:8:9", "12345::1", ":::"]) expect(clientBlock(a)).toBe(a);
+  });
+
+  it("is what the limit counts by: another address of the same /64 is the same client", async () => {
+    const app = limited({ max: 1 });
+    expect((await post(app, "2001:db8:0:7::1")).status).toBe(200);
+    expect((await post(app, "2001:db8:0:7:a:b:c:d")).status).toBe(429);
+    expect((await post(app, "2001:db8:0:8::1")).status).toBe(200);
   });
 });
 

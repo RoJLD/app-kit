@@ -83,6 +83,54 @@ export async function readsThatWrite(app: Pick<Hono, "routes">, watch: { taken()
   return out;
 }
 
+/** Who may do what: `"GET /api/plots/:id": ["owner"]`, the people's names. An empty list: nobody of this test. */
+export type Reach = Record<string, readonly string[]>;
+
+/**
+ * The gaps between who should reach each route and who does: every route asked by every person, `[]` when all is as
+ * `expected` says. The routes come from the app, so a new one is named until someone says who may. Named as well: a
+ * person who gets in (2xx) and should not, one who is kept out and should not be, without whom a refusal proves nothing
+ * (a wrong request is refused to all), a stranger the app answers with an error (5xx), and a route or a person that is
+ * no longer there. `ask` sends the request as `person`, the `:places` filled with what belongs to somebody else than the
+ * strangers and the body right; when it writes, on a store of its own, so that one try does not spoil the next. `hidden`
+ * gives the texts a person must never read: a list answers 200 to all, and it is what it holds that counts.
+ *
+ * What the app mounts with `use` or `all` on a path with `*` is not a route here.
+ */
+export async function reachGaps(
+  app: Pick<Hono, "routes">,
+  people: readonly string[],
+  expected: Reach,
+  ask: (person: string, method: string, path: string) => Response | Promise<Response>,
+  hidden: (person: string) => readonly string[] = () => [],
+): Promise<string[]> {
+  const own = app.routes.filter((r) => r.method !== "ALL"), paths = new Set(own.map((r) => r.path));
+  // `use` and `all` are both « ALL » to Hono: one on a plain path that no other route answers is a route.
+  const plain = app.routes.filter((r) => r.method === "ALL" && !r.path.includes("*") && !paths.has(r.path));
+  const routes = new Set([...own, ...plain].map((r) => `${r.method} ${r.path}`));
+  const out: string[] = [];
+  for (const route of routes) {
+    if (!Object.hasOwn(expected, route)) {
+      out.push(`${route}: nobody said who may`);
+      continue;
+    }
+    const may = expected[route]!, at = route.indexOf(" ");
+    for (const person of people) {
+      const res = await ask(person, route.slice(0, at), route.slice(at + 1));
+      const text = await res.text();
+      if (may.includes(person) && !res.ok) out.push(`${route}: ${person} is kept out (${res.status})`);
+      if (!may.includes(person) && res.ok) out.push(`${route}: ${person} gets in`);
+      if (!may.includes(person) && res.status >= 500) out.push(`${route}: an error for ${person}, not a refusal (${res.status})`);
+      for (const secret of hidden(person)) if (text.includes(secret)) out.push(`${route}: ${person} reads « ${secret} »`);
+    }
+  }
+  for (const [route, may] of Object.entries(expected)) {
+    if (!routes.has(route)) out.push(`${route}: no such route`);
+    for (const person of may) if (!people.includes(person)) out.push(`${route}: nobody is called ${person}`);
+  }
+  return out;
+}
+
 // ---- tests that hold on Windows and on Linux (the kit's common tests). An app's CI runs on
 // ubuntu-latest; the hub's local runner replays the same suite on the owner's PC, which is Windows. What differs between
 // the two is named here once, so a test asks the same thing on both, or says by name that only one can answer.

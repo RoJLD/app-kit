@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExecResult } from "../src/ai/node.ts";
-import { createHubReads, hubCommand, hubReadRoutes, jsonCommand, jsonOf, ReadFailure, rowsOf } from "../src/hub/reads.ts";
+import { brainCommand, createHubReads, hubCommand, hubReadRoutes, jsonCommand, jsonOf, ReadFailure, rowsOf } from "../src/hub/reads.ts";
 
 const dirs: string[] = [];
 const folder = (): string => {
@@ -116,5 +116,17 @@ describe("the routes", () => {
     expect((await at("/api/reads/trials", { headers: { "x-forwarded-for": "10.0.0.1" } })).status).toBe(403);
     expect((await at("/api/reads/trials/again", { method: "POST" })).status).toBe(403);
     expect((await at("/api/reads/trials/again", { method: "POST", headers: { origin: "http://127.0.0.1:8940" } })).status).toBe(202);
+  });
+});
+
+describe("the brain", () => {
+  it("runs the brain with fixed arguments, or the command its variable names", async () => {
+    const ran: string[][] = [];
+    const exec = async (command: string, args: readonly string[]): Promise<ExecResult> => { ran.push([command, ...args]); return { code: 0, out: "a warning\n[1]", err: "" }; };
+    expect(await brainCommand(["projects", "--json"], { app: "garden-lab", env: {}, exec })()).toEqual([1]);
+    await brainCommand(["projects", "--json"], { app: "garden-lab", env: { GARDEN_LAB_BRAIN_CMD: " other " }, exec })();
+    await brainCommand(["projects", "--json"], { app: "garden-lab", env: { GARDEN_LAB_BRAIN_CMD: " " }, exec })();
+    expect(ran.map((r) => r[0])).toEqual(["brain", "other", "brain"]);
+    expect(ran[0]).toEqual(["brain", "projects", "--json"]);
   });
 });

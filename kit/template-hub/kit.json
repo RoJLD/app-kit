@@ -4,5 +4,5 @@
   "template": "hub",
   "bucket": "data/bucket",
   "pieces": ["install", "bucket", "ui", "web", "launch", "pwa", "hub"],
-  "declined": ["bus/", "devkit/", "migrations/", "push.json", "src/node/push-keys.ts", "tests/alerts.test.ts", "tests/push.test.ts", "tools/app.mjs"]
+  "declined": ["bus/", "devkit/", "migrations/", "push.json", "src/node/push-keys.ts", "tests/alerts.test.ts", "tests/migrations.test.ts", "tests/push.test.ts", "tools/app.mjs"]
 }
