@@ -21,6 +21,7 @@ import { ensurePython } from "../src/alone/python.ts";
 import { runSetup } from "../src/alone/setup.ts";
 import { ownProcess } from "../src/alone/server.ts";
 import { certificateFolder, doorPort } from "../src/alone/certificate.ts";
+import { freePort } from "./free-port.ts";
 import { makeCertificate, putCertificate } from "./certificate.ts";
 
 // The real servers are started and stopped by this machine's own means: Windows tells a process's command line by
@@ -44,7 +45,6 @@ let work: string, root: string, port: number, lines: string[], shown: string[], 
 let hubConfig: Record<string, string>, hubBroken: string | null, pnpmFails: boolean;
 let options: AloneOptions;
 const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", ...a], { cwd, encoding: "utf8" }).trim();
-const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => ok(p)); }); });
 const run = (...argv: string[]) => runAlone(root, [...argv, "--port", String(port)], options);
 const says = () => lines.join("\n");
 const health = async () => (await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string; hub: string | null; copies: string | null };

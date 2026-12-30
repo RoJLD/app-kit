@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { certificateFolder, doorPort, keyOpenToOthers, readCertificate } from "../src/alone/certificate.ts";
+import { freePort } from "./free-port.ts";
 import { openDoor } from "../src/server/door.ts";
 import { buildServer, startServer } from "../src/server/node.ts";
 import { Hono } from "hono";
@@ -16,7 +17,6 @@ const NAME = "pc.home.example";
 const LINE = "PROXY TCP4 100.64.0.7 100.64.0.1 51000 8830\r\n";
 let folder: string, port: number, said: string[], door: Server | null, open: Socket[];
 
-const freePort = () => new Promise<number>((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => ok(p)); }); });
 const listening = (s: { listening: boolean; once(e: "listening", f: () => void): unknown }) => new Promise<void>((ok) => (s.listening ? ok() : void s.once("listening", ok)));
 
 /** The app: says how it sees the request, each header asked by its name first, as an app does, then all of them. */
