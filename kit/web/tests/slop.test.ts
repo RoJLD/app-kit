@@ -1,11 +1,12 @@
 // src/slop/slop.mjs: what each rule finds, and the good sentences close to it that it must leave alone.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { check, checkApp, main, strings, texts } from "../src/slop/slop.mjs";
+import { dress } from "../src/look/look.mjs";
 
 const tool = fileURLToPath(new URL("../src/slop/slop.mjs", import.meta.url));
 const rules = (text: string) => check("a.js", `x = ${JSON.stringify(text)};`).map((f) => f.rule);
@@ -144,6 +145,26 @@ it("runs by its path and through a link, and passes over a link that leads nowhe
   expect(spawnSync(process.execPath, [join(app, "linked/slop.mjs"), app]).status).toBe(1);
 });
 
-it("a new app starts with nothing to correct", () => {
-  expect(checkApp(fileURLToPath(new URL("../../template-web", import.meta.url))).filter((f) => f.sure)).toEqual([]);
+const template = fileURLToPath(new URL("../../template-web", import.meta.url));
+it("a new app starts with nothing to correct, once it has its colours", () => {
+  expect(checkApp(template).filter((f) => f.sure).map((f) => f.rule)).toEqual(["sans-couleur"]);
+  const app = appOf({});
+  cpSync(join(template, "web"), join(app, "web"), { recursive: true });
+  dress(app, { auto: true });
+  expect(checkApp(app).filter((f) => f.sure)).toEqual([]);
+  expect(checkApp(app).map((f) => f.rule)).toContain("couleur-tiree");
+});
+
+it("a page left in the kit's colours is named, one with its own is not", () => {
+  const page = '<link rel="stylesheet" href="/ui/tokens.css"><link rel="stylesheet" href="/look.css">';
+  const look = (css: string) => found({ "web/index.html": page, "web/look.css": css });
+  expect(found({ "web/index.html": page })).toEqual(["sans-couleur web/index.html"]);
+  expect(look(":root { --ui-accent: light-dark(#1B64BE, #6aabf1); }")).toEqual(["sans-couleur web/index.html"]);
+  expect(look("/* --ui-accent: #b4532a; */ .card { color: var(--ui-accent); }")).toEqual(["sans-couleur web/index.html"]);
+  expect(look(":root { --ui-accent: #b4532a; }")).toEqual(["fond-du-kit web/index.html"]);
+  expect(look(":root { --ui-accent: var(--rust); --ui-bg: #fff8f2; }")).toEqual([]);
+  // Its colours in the page itself; a page that is not on the kit's tokens; one commented out.
+  expect(found({ "web/index.html": `${page}<style>:root{--ui-accent:#b4532a;--ui-bar:#5a2310}</style>` })).toEqual([]);
+  expect(found({ "web/index.html": "<p>Bonjour</p>" })).toEqual([]);
+  expect(found({ "web/index.html": `<!-- ${page} -->` })).toEqual([]);
 });

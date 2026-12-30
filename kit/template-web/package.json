@@ -12,6 +12,7 @@
     "start": "tsx src/node/server.ts",
     "build": "node tools/build-server.mjs",
     "icons": "node tools/make-icons.mjs",
+    "look": "node vendor/hub-web-kit/src/look/look.mjs",
     "push-keys": "tsx src/node/push-keys.ts",
     "test": "vitest run",
     "test:report": "vitest run --reporter=default --reporter=junit --outputFile.junit=reports/junit.xml",
