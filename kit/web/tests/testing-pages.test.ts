@@ -245,7 +245,7 @@ main.onclick = async (e) => { if (e.target.id === "go") { const f = document.get
   live("closes the page at once when asked to: the changes still waiting are lost, unless the page asks first", async () => {
     const guard = "let busy = 0; window.addEventListener('beforeunload', (e) => { if (busy) e.preventDefault(); });";
     // a form that nothing saves yet stands beside: closed, the page takes its text at any speed
-    const beside = `main.insertAdjacentHTML("afterend", '<input id="note" aria-label="note">'); ${QUEUE}`;
+    const beside = `main.insertAdjacentHTML("afterend", '<input id="note" aria-label="note" style="min-height:44px">'); ${QUEUE}`;
     const [silent, asks] = await Promise.all([slowly(beside, { leaves: true }), slowly(`${guard} ${QUEUE.replace("turn = turn.then(async () => { v = await post({ ...v, ...change }); draw(); });", "busy++; turn = turn.then(async () => { v = await post({ ...v, ...change }); busy--; draw(); });")}`, { leaves: true })]);
     expect(silent).toEqual(["/: on a slow server, what is typed in #pot when the page is closed at once is not saved"]);
     expect(asks).toEqual([]);
@@ -493,4 +493,18 @@ main.onclick = (e) => { if (e.target.closest("button")) card(); };`;
     expect(linesOf({ ...row, typing: { fields: 2, clicked: 1, lost: [], by_typing: ["#w"], skipped: [], partial: "cut" } })).toEqual(["/: changing another field empties #w", "/: cut"]);
     expect(linesOf(row, true)).toEqual([]);
   });
+});
+
+describe("a step that writes", () => {
+  live("is still there for the clicks after the phone's reading, which has a store of its own", async () => {
+    const root = garden();
+    const page = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Trip</title></head><body><main></main><script>
+const main = document.querySelector("main");
+const draw = async () => { const home = (await (await fetch("/plants")).json()).length; main.innerHTML = '<input id="note" aria-label="note" style="min-height:44px">' + (home ? "<p>Home</p>" : '<button id="back" style="min-height:44px">Back home</button>'); };
+main.addEventListener("click", async (e) => { if (e.target.closest("#back")) { await fetch("/plants", { method: "POST", body: '{ "name": "home" }' }); await draw(); } });
+draw();
+</script></body></html>`;
+    writeFileSync(join(root, "src", "node", "server.ts"), SERVER(true).replace('"PAGE"', () => JSON.stringify(page)));
+    expect(await probeApp({ root, env: ENV, examples: [], phone: true, pages: [{ url: "/", label: "home", steps: [{ click: "#back" }] }] })).toEqual([]);
+  }, 300_000);
 });
