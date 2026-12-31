@@ -145,7 +145,8 @@ test("the guide, step by step: made, installed, changed, tested, started twice",
 
   // An app may decline its colours' file: the kit's own are read. It may decline the kit's libraries: what reads its colours with one of them is skipped, not failed.
   rmSync(join(root, "web/look.css"));
-  assert.match(pnpm("exec", "vitest", "run", "tests/states.test.ts"), /Tests +1 (passed|skipped)/);
+  const states = () => pnpm("exec", "vitest", "run", "tests/states.test.ts").replace(/\x1b\[[0-9;]*m/g, ""); // a CI has it in colours
+  assert.match(states(), /Tests +1 (passed|skipped)/);
   rmSync(join(root, "ui/vendor"), { recursive: true });
-  assert.match(pnpm("exec", "vitest", "run", "tests/states.test.ts"), /1 skipped/);
+  assert.match(states(), /Tests +1 skipped/);
 });
