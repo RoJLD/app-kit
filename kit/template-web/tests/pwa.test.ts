@@ -396,7 +396,7 @@ describe("make-icons", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 60_000); // it draws every icon: past 5 s on a busy machine
 
   it("draws them too when it is called through a folder that is a link", () => {
     const dir = mkdtempSync(join(tmpdir(), "make-icons-"));
