@@ -169,6 +169,9 @@ function fallen(M, P, d, rounds) {
   for (let r = 0; r < rounds; r++) { const B = A.slice(); for (const [i, at, w] of M.cloth) for (let k = 0; k < 3; k++) { let s = 0; for (let j = 0; j < at.length; j++) s += A[at[j] * 3 + k] * w[j]; B[i * 3 + k] = s; } A = B; }
   const n = M.normals(A);
   for (const [i] of M.cloth) { const a = i * 3, inside = Math.max(0, (P[a] - A[a]) * n[a] + (P[a + 1] - A[a + 1]) * n[a + 1] + (P[a + 2] - A[a + 2]) * n[a + 2]), e = 0.011 + 0.008 * soft(0.12, 0, d[i]) + inside * (/^(torse|ventre|bassin)/.test(M.kind[i]) ? 1 - soft(0, 0.05, d[i]) : 0.8); for (let k = 0; k < 3; k++) A[a + k] += n[a + k] * e; }
+  // The collar lies on the neck and the shoulders: held away from them, one would see under it.
+  const skin = M.normals(P);
+  for (const [i] of M.cloth) { const a = i * 3, on = M.ref[a + 1] > M.waist + 0.2 && !M.isArm(M.kind[i]) ? 1 - soft(0.004, 0.05, d[i]) : 0; if (on > 0) for (let k = 0; k < 3; k++) A[a + k] = mix(A[a + k], P[a + k] + skin[a + k] * 0.005, on); }
   return A;
 }
 
