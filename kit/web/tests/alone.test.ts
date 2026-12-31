@@ -387,6 +387,35 @@ describe("update", () => {
     expect((await health()).version).toBe("one");
   });
 
+  it("copies the photos kept beside the store, and puts back those a failed version changed or erased", async () => {
+    const kit = (beside: unknown) => JSON.stringify({ app: "garden", alone: { port: "8830", store: "data/app.db", beside } });
+    writeFileSync(join(work, "dev", "kit.json"), kit(["photos", "sounds"]));
+    publish(server("one", "// with photos"));
+    git(root, "pull", "-q", "--ff-only");
+    await exec("pnpm", ["build"], {});
+    write("tomatoes");
+    const photos = join(root, "data", "photos"), at = (...p: string[]) => join(photos, ...p);
+    mkdirSync(at("home"), { recursive: true });
+    writeFileSync(at("home", "one.jpg"), "one");
+    writeFileSync(at("home", "two.jpg"), "two");
+    publish(server("two", 'const fs = await import("node:fs"); fs.rmSync("data/photos/home/one.jpg"); fs.writeFileSync("data/photos/home/two.jpg", "spoilt"); fs.writeFileSync("data/photos/new.jpg", "new"); process.exit(1);'));
+    expect(await run("update", "--apply")).toBe(1);
+    expect([readFileSync(at("home", "one.jpg"), "utf8"), readFileSync(at("home", "two.jpg"), "utf8"), readFileSync(at("new.jpg"), "utf8")]).toEqual(["one", "two", "new"]);
+    const kept = () => readdirSync(readConfig(root).copies).filter((n) => n.startsWith("beside-"));
+    const [first] = kept();
+    publish(server("three"));
+    expect(await run("update", "--apply")).toBe(0);
+    expect(says()).toMatch(/updated; the data from before: .*app-.*\.db and .*beside-/);
+    // The last copy alone: photos weigh more than a store.
+    expect(kept()).toHaveLength(1);
+    expect(kept()[0]).not.toBe(first);
+    for (const bad of ["photos", ["../x"], ["bucket"]]) {
+      writeFileSync(join(root, "kit.json"), kit(bad));
+      expect(() => readConfig(root)).toThrow("alone.beside");
+    }
+    git(root, "checkout", "-q", "kit.json");
+  });
+
   it("finishes a way back that was cut short before anything else", async () => {
     mkdirSync(join(root, "data"), { recursive: true });
     write("tomatoes");

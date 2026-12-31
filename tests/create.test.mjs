@@ -143,7 +143,9 @@ test("the guide, step by step: made, installed, changed, tested, started twice",
   });
   await run(async () => assert.deepEqual((await (await fetch(`${url}/api/books`)).json()).map((b) => b.title), ["Emma"]));
 
-  // An app may decline the kit's libraries: what reads its colours with one of them is skipped, not failed.
+  // An app may decline its colours' file: the kit's own are read. It may decline the kit's libraries: what reads its colours with one of them is skipped, not failed.
+  rmSync(join(root, "web/look.css"));
+  assert.match(pnpm("exec", "vitest", "run", "tests/states.test.ts"), /Tests +1 (passed|skipped)/);
   rmSync(join(root, "ui/vendor"), { recursive: true });
   assert.match(pnpm("exec", "vitest", "run", "tests/states.test.ts"), /1 skipped/);
 });

@@ -1324,8 +1324,9 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 | `unlink` | the plan; `--apply` takes the folder off the hub |
 | `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access phone [--name <you>]` (0.57.0): the plan; `--apply` opens it to your own devices by Tailscale, which carries the address, and prints your way in with a QR code. `access me --apply` closes it at once, and takes back what `phone` had carried. `access key`: another way in for the owner |
 
-Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied: files
-an app keeps beside it (photos) are not. An update is refused when the code was changed in the folder, when it is not on
+Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied, but
+for the folders of `data/` the app names in `"beside": ["photos"]` (0.74.0): they are copied before an update, the last copy alone
+being kept, and a failed one puts back what it changed or erased there. An update is refused when the code was changed in the folder, when it is not on
 the branch the repo publishes, or when something still answers on the port. One command at a time starts or stops the server (`data/server.lock`,
 0.71.2): before, an app opened by its icon at the very end of an update could no longer be opened, stopped or updated by its own commands
 until the computer was restarted. `data/update.json` is there while an update runs: if the computer
