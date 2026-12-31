@@ -923,6 +923,36 @@ describe("the app's server", () => {
     });
   }
 
+  it("puts only what a form changed since it opened, over what another device changed meanwhile", async () => {
+    const a = app();
+    const one = a.page();
+    await one.r.ready;
+    await one.r.put("t", { id: "a", name: "n", km: 1, note: "x" }).saved;
+    const two = a.page();
+    await two.r.ready;
+    const opened = two.r.get("t", "a")!;
+    await one.r.put("t", { ...one.r.get("t", "a")!, km: 9 }).saved;
+    two.window.dispatchEvent(new Event("online")); // the page reads again under its open form
+    await vi.waitFor(() => expect(two.r.get("t", "a")).toMatchObject({ km: 9 }));
+    const typed = { id: "a", km: 1, name: "new" }; // its note taken off
+    const made = two.r.put("t", typed, { from: opened, label: "Renamed" });
+    await made.saved;
+    expect(two.r.get("t", "a")).toEqual({ id: "a", name: "new", km: 9 });
+    expect(JSON.parse((a.raw.prepare("SELECT doc FROM records").get() as any).doc)).toEqual({ id: "a", name: "new", km: 9 });
+    expect(two.r.history().undo).toEqual(["Renamed"]);
+    await made.undo().saved;
+    expect(two.r.get("t", "a")).toEqual({ id: "a", name: "n", km: 9, note: "x" });
+    // Nothing typed: nothing written. Removed meanwhile: it comes back whole. Another record's form: refused.
+    two.r.put("t", opened, { from: opened });
+    expect(two.r.history().undo).toEqual([]);
+    await two.r.remove("t", "a").saved;
+    await two.r.write([{ list: "t", put: { ...opened, name: "z" }, from: opened }]).saved;
+    expect(two.r.get("t", "a")).toEqual({ ...opened, name: "z" });
+    expect(() => two.r.put("t", { id: "b" }, { from: opened })).toThrow("from is the record a, not b");
+    one.r.close();
+    two.r.close();
+  });
+
   it("carries over a merge what is typed while it goes, and what a refused write had changed", async () => {
     const a = app({ check: (_l, _id, doc) => (doc && doc.name === "" ? "un nom est nécessaire" : null) });
     const [one, two] = [a.page().r, a.page().r];

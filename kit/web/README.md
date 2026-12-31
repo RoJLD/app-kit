@@ -375,8 +375,15 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
 - **Two devices on one record, on the app's server and in the vault** (0.65.0): each write says which fields it
   changed, and the server puts those over the record it has. Different fields are both kept, offline ones too; of the same
   field, the last write that arrives wins. A list in a record is one field. A record removed on one device and changed on
-  the other comes back when the change arrives last. What the page compares is the record it had at the write: a form
-  left open must put its own changed fields over `records.get(list, id)`, not every field it was filled with.
+  the other comes back when the change arrives last. What the page compares is the record it had at the write, so a form
+  says what it was opened with, below.
+- **A form gives `from`** (0.75.0): `const opened = records.get(list, id)` as it opens, then `records.put(list, { ...opened,
+  ...typed }, { from: opened })`. Only what differs from `opened` is put, over the record as it is now. Without it, a form left
+  open while the page reads the server again puts back the old value of every field it shows, over another device's change. A
+  form that saves as it goes takes `records.get(list, id)` again as `opened` after each save. In `write([...])`, `from` goes beside
+  `put`. It serves in an artifact and in the browser too. The page probe does not see this loss: try two browsers on one record.
+- **What the merge does not save**: a record kept whole inside one field, and two devices that each make a new record with the
+  same id because the page counts them (`I60`, `I61`). Leave the id to `put`, or end yours with a few random characters.
 - **In an artifact and in the browser, the last write wins, whole record.** Keep small records, one per thing that changes.
 - `write([...])` is one gesture with one undo, not a transaction: the place takes the writes one by one. `undo()` leaves
   alone a record changed since, and says how many (`kept`).
