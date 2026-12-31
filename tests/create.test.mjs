@@ -142,4 +142,11 @@ test("the guide, step by step: made, installed, changed, tested, started twice",
     assert.equal((await fetch(`${url}/api/books`, { method: "POST", headers: foreign, body })).status, 403);
   });
   await run(async () => assert.deepEqual((await (await fetch(`${url}/api/books`)).json()).map((b) => b.title), ["Emma"]));
+
+  // An app may decline its colours' file: the kit's own are read. It may decline the kit's libraries: what reads its colours with one of them is skipped, not failed.
+  rmSync(join(root, "web/look.css"));
+  const states = () => pnpm("exec", "vitest", "run", "tests/states.test.ts").replace(/\x1b\[[0-9;]*m/g, ""); // a CI has it in colours
+  assert.match(states(), /Tests +1 (passed|skipped)/);
+  rmSync(join(root, "ui/vendor"), { recursive: true });
+  assert.match(states(), /Tests +1 skipped/);
 });
