@@ -142,4 +142,8 @@ test("the guide, step by step: made, installed, changed, tested, started twice",
     assert.equal((await fetch(`${url}/api/books`, { method: "POST", headers: foreign, body })).status, 403);
   });
   await run(async () => assert.deepEqual((await (await fetch(`${url}/api/books`)).json()).map((b) => b.title), ["Emma"]));
+
+  // An app may decline the kit's libraries: what reads its colours with one of them is skipped, not failed.
+  rmSync(join(root, "ui/vendor"), { recursive: true });
+  assert.match(pnpm("exec", "vitest", "run", "tests/states.test.ts"), /1 skipped/);
 });
