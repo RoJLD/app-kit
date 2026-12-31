@@ -20,9 +20,39 @@ const num = (v, lo, hi, or) => (typeof v === "number" && Number.isFinite(v) ? Ma
 /** @type {(v: Any, list: string[], or: Any) => Any} */
 const one = (v, list, or) => (list.includes(v) ? v : or);
 
+// ---- A person's body (person.js). A look says little of it; `traits` says the rest, each one optional: { age, genre, muscle, gras, yeux, visage }.
+/** Each trait's bounds: an age in years, the others from 0 to 1. `genre`: 0 a man's body, 1 a woman's, and all that is between. */
+export const TRAITS = /** @type {Record<string, [number, number]>} */ ({ age: [10, 80], genre: [0, 1], muscle: [0, 1], gras: [0, 1] });
+/** What moves in a face and a build, from -1 to 1; 0 is the middle. */
+export const FACE = ["nez-large", "nez-long", "nez-haut", "nez-bosse", "menton-large", "menton-avant", "machoire", "pommettes", "joues", "bouche", "levres", "sourire", "yeux", "sourcils", "front", "oreilles", "oreilles-ecart", "tete-large"];
+export const BUILD = ["epaules", "hanches"];
+export const EYES = ["#5b8fb9", "#6f8f55", "#8a6a35", "#5a3820", "#2e1b10"];
+/** The traits that are said and that can be read, or null. A detail this kit does not know is kept, for the one that does. @param {Any} t */
+export function traitsOf(t) {
+  if (!t || typeof t !== "object" || Array.isArray(t)) return null;
+  /** @type {Any} */
+  const out = {}, seen = t.visage && typeof t.visage === "object" ? t.visage : {};
+  for (const [k, [lo, hi]] of Object.entries(TRAITS)) if (typeof t[k] === "number" && Number.isFinite(t[k])) out[k] = num(t[k], lo, hi, lo);
+  if (colour(t.yeux, "")) out.yeux = colour(t.yeux, "");
+  const visage = Object.fromEntries(Object.entries(seen).filter(([k, v]) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(k) && typeof v === "number" && Number.isFinite(v) && v !== 0).slice(0, 60).map(([k, v]) => [k, num(v, -1, 1, 0)]));
+  if (Object.keys(visage).length) out.visage = visage;
+  return Object.keys(out).length ? out : null;
+}
+/** The traits of a look, all of them: what it says, and the rest guessed from its height, its hips, its build and its white hair. @param {Any} L a whole look (`lookOf`) */
+export function traitsFull(L) {
+  const said = L.traits ?? {}, woman = L.hanches >= 0.35, white = ["#e9e4dc", "#8f8a86"].includes(L.cheveux.couleur);
+  return { age: said.age ?? (L.taille < 1.5 ? 10 : white ? 68 : 30), genre: said.genre ?? (woman ? 0.95 : 0.05), muscle: said.muscle ?? 0.5, gras: said.gras ?? 0.42 + 0.5 * L.corpulence, yeux: said.yeux ?? "#5a3820",
+    visage: { ...(woman && said.genre === undefined ? { hanches: num(L.hanches - 0.5, -1, 1, 0) } : {}), ...said.visage } };
+}
+/** The same, as the shapes take them: the age from 0 (10 years) through 0.5 (25) to 1 (80), and the height in metres. @param {Any} L */
+export function bodyOf(L) {
+  const t = traitsFull(L);
+  return { ...t, age: t.age < 25 ? (t.age - 10) / 30 : 0.5 + (t.age - 25) / 110, taille: L.taille };
+}
+
 /** A complete look from what is kept, or from nothing. `own` is the figure's colour, `n` its rank: two figures without a look differ. @param {Any} [kept] */
 export function lookOf(kept, own = "#d9822b", n = 0) {
-  const k = kept && typeof kept === "object" ? kept : {}, hair = k.cheveux || {}, legs = k.bas || {};
+  const k = kept && typeof kept === "object" ? kept : {}, hair = k.cheveux || {}, legs = k.bas || {}, traits = traitsOf(k.traits);
   return {
     taille: num(k.taille, 0.9, 2.1, 1.72), corpulence: num(k.corpulence, 0, 1, 0), hanches: num(k.hanches, 0, 1, 0),
     peau: colour(k.peau, SKINS[(n * 2 + 2) % SKINS.length]),
@@ -31,6 +61,7 @@ export function lookOf(kept, own = "#d9822b", n = 0) {
     chaussures: colour(k.chaussures, "#3a2530"),
     porte: WORN.filter((x) => Array.isArray(k.porte) && k.porte.includes(x)),
     aide: one(k.aide, AIDS, null),
+    ...(traits ? { traits } : {}),
   };
 }
 

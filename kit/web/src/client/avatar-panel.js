@@ -27,10 +27,10 @@ export const firstAvatar = (own) => ({ format: FORMAT, ...apart(lookOf(null, own
 
 /**
  * Answers the element, `show(avatar)` when it changed elsewhere, `avatar`, and `stop`.
- * @param {{ avatar?: Avatar | null, own: string, onChange: (avatar: Avatar) => void, three: () => Promise<any>,
- *   texts?: Partial<typeof AVATAR_TEXT>, say?: import("./characters-look.js").Say, open?: boolean }} options `say`: the look panel's words; `open`: dress at once
+ * @param {{ avatar?: Avatar | null, own: string, onChange: (avatar: Avatar) => void, three: () => Promise<any>, person?: import("./characters-look.js").Person,
+ *   texts?: Partial<typeof AVATAR_TEXT>, say?: import("./characters-look.js").Say, open?: boolean }} options `say`: the look panel's words; `person`: the body one shapes (characters-look.js); `open`: dress at once
  */
-export function avatarPanel({ avatar, own, onChange, three, texts = {}, say, open = false }) {
+export function avatarPanel({ avatar, own, onChange, three, texts = {}, say, person, open = false }) {
   const words = { ...AVATAR_TEXT, ...texts };
   const t = (/** @type {keyof typeof AVATAR_TEXT} */ key, values = {}) => fill(words[key], values);
   let me = avatar ?? firstAvatar(own);
@@ -56,7 +56,7 @@ export function avatarPanel({ avatar, own, onChange, three, texts = {}, say, ope
   const toggled = () => {
     if (!dress.open) return stop();
     if (look) return;
-    look = lookPanel({ allure: allureOf(me), own, onChange: (allure) => change({ ...me, ...apart(lookOf(allure, own, 0)) }), three, ...(say ? { say } : {}) });
+    look = lookPanel({ allure: allureOf(me), own, onChange: (allure) => change({ ...me, ...apart(lookOf(allure, own, 0)) }), three, ...(say ? { say } : {}), ...(person ? { person } : {}) });
     place.replaceChildren(look.el);
   };
   dress.addEventListener("toggle", toggled);
