@@ -5,7 +5,7 @@
 import { BYTES, SHAPE } from "./characters-data.js";
 import { gestureAt, lookOf } from "./characters-core.js";
 
-const DEG = Math.PI / 180, SITS_BACK = 0.42, PACE = 1.24;
+const DEG = Math.PI / 180, SITS_BACK = 0.42, FRONT = 0.123, MOUTH = [0.331, 0.127], PACE = 1.24;
 const ease = (k) => { const x = Math.max(0, Math.min(1, k)); return x * x * (3 - 2 * x); };
 
 export function createCharacters(THREE) {
@@ -65,15 +65,17 @@ export function createCharacters(THREE) {
   // ---- Reaching with an arm or a leg
   const M1 = new THREE.Matrix4(), frame = (d, n) => { const x = d.clone().normalize(), z = n.clone().addScaledVector(x, -n.dot(x)).normalize(); return Q().setFromRotationMatrix(M1.makeBasis(x, V().crossVectors(z, x), z)); };
   const turn = (d0, n0, d1, n1) => frame(d1, n1).multiply(frame(d0, n0).invert());
-  const LIMB = {}; for (const [a, b, c, bend] of [["thigh", "shin", "foot", 1], ["upper_arm", "forearm", "hand", -1]]) for (const s of ["L", "R"]) {
+  const limbsOf = (rest) => { const LIMB = {}; for (const [a, b, c, bend] of [["thigh", "shin", "foot", 1], ["upper_arm", "forearm", "hand", -1]]) for (const s of ["L", "R"]) {
     const A = B[`${a}_${s}`], K = B[`${b}_${s}`], E = B[`${c}_${s}`], d1 = rest[K].clone().sub(rest[A]), d2 = rest[E].clone().sub(rest[K]);
     LIMB[a + s] = { A, K, E, d1, d2, l1: d1.length(), l2: d2.length(), n: V().crossVectors(rest[E].clone().sub(rest[A]), V(0, 0, bend)).normalize() };
-  }
+  } return LIMB; }, LIMB = limbsOf(rest);
   const HAND = { L: V(0.015, -0.1, 0.013).normalize(), R: V(-0.015, -0.1, 0.013).normalize() };
 
   /** One character. `kept` is figures[].allure (or nothing), `own` the figure's colour, `n` its rank. */
   function character(kept, own, n) {
     const group = new THREE.Group(), body = new THREE.Group(), bones = rest.map(() => new THREE.Bone()), rot = rest.map(() => Q()), alt = rest.map(() => Q()), place = rest.map(() => V()), m0 = V(), m1 = V();
+    /** Where this one's bones are, and how long its limbs: the drawn body's, or those of a person (person.js), whose front may stand further out. */
+    let joints = rest, limbs = LIMB, person = null, out = 0, lift = 0, reachIn = 0, lap = 0;
     group.add(body); body.add(...bones);
     const skeleton = new THREE.Skeleton(bones, rest.map((r) => new THREE.Matrix4().makeTranslation(-r.x, -r.y, -r.z)));
     let L = lookOf(kept, own, n), mesh = null, chair = null, stick = null, said = "";
@@ -88,7 +90,7 @@ export function createCharacters(THREE) {
       if (L.aide === "fauteuil") { chair = wheelchair(); group.add(chair.g); }
       if (L.aide === "canne") { stick = new THREE.Group(); solid(stick, new THREE.CylinderGeometry(0.011, 0.009, 1, 10).translate(0, -0.5, 0), wood); body.add(stick); solid(stick, new THREE.CapsuleGeometry(0.015, 0.09, 3, 8).rotateX(Math.PI / 2), wood); }
     }
-    const joint = (b) => { const p = up[b]; return p < 0 ? place[b] : place[b].copy(rest[b]).sub(rest[p]).applyQuaternion(rot[p]).add(place[p]); };
+    const joint = (b) => { const p = up[b]; return p < 0 ? place[b] : place[b].copy(joints[b]).sub(joints[p]).applyQuaternion(rot[p]).add(place[p]); };
     const chainFrom = (b) => { for (let i = b; i < N; i++) if (up[i] >= 0) joint(i); };
     /** The end of the limb goes to `to`, the knee or elbow towards `pole`; `w` says how much of it replaces the pose. */
     function reach(l, to, pole, w = 1) {
@@ -111,21 +113,21 @@ export function createCharacters(THREE) {
       lean(B.head, pitch * 0.45 + h[0] + talk * 2.2 * Math.sin(t * 2.7), ms * (b[1] * 0.6 + h[1]) + talk * 4 * Math.sin(t * 0.9), -ms * h[2] + talk * 2 * Math.sin(t * 1.3));
       // Standing in front of the seat, then back and down onto it. `ahead` says it early, while walking; without it, sitting does.
       const s = ease(sit), ahead = wheels ? 0 : (q.ahead ?? ease(sit * 2.4)) * SITS_BACK, seat = wheels ? 0.5 : q.seat || 0.45, low = (seat + 0.075) / k, near = (Math.max(0, 1 - k) * ahead) / k; // the small sit nearer the edge, feet in the air
-      place[B.pelvis].copy(rest[B.pelvis]).add(m0); place[B.pelvis].y += (low - rest[B.pelvis].y) * s; place[B.pelvis].z += (ahead / k) * (1 - s) + near * s - (wheels ? 0.06 / k : 0);
+      place[B.pelvis].copy(joints[B.pelvis]).add(m0); place[B.pelvis].y += (low - joints[B.pelvis].y) * s; place[B.pelvis].z += (ahead / k) * (1 - s) + near * s - (wheels ? 0.06 / k : 0);
       chainFrom(1);
       if (G?.epaules) for (const x of ["L", "R"]) place[B[`upper_arm_${x}`]].y += G.epaules * G.w;
       if (sit > 0) for (const [x, d] of [["L", 1], ["R", -1]]) {
-        const foot = wheels ? V((d * 0.09) / k, 0.17 / k, 0.43 / k) : V(d * (0.095 + 0.02 * s), 0.07 + Math.max(0, low - 0.6) * s, ((ahead - 0.004) / k) * (1 - s) + (near + 0.42) * s + (x === "L" ? 0.03 * s : 0));
-        reach(LIMB[`thigh${x}`], foot, V(d * 0.12, 0.25, 1)); rot[B[`foot_${x}`]].identity();
+        const foot = wheels ? V((d * 0.09) / k, 0.17 / k, 0.43 / k) : V(d * (Math.abs(joints[B.foot_L].x) + 0.02 * s), joints[B.foot_L].y + Math.max(0, low - 0.6) * s, ((ahead - 0.004) / k) * (1 - s) + (near + 0.42) * s + (x === "L" ? 0.03 * s : 0));
+        reach(limbs[`thigh${x}`], foot, V(d * 0.12, 0.25, 1)); rot[B[`foot_${x}`]].identity();
       }
       // The hands: on the knees, on the wheels, on the stick, then what the words and the gesture ask.
-      const chest = (p, d) => V(d * p[0], p[1], p[2]).applyQuaternion(rot[B.chest]).add(place[B.chest]), dir = (p, d) => V(d * p[0], p[1], p[2]).applyQuaternion(rot[B.chest]);
+      const chest = (p, d) => { const face = ease((p[1] - 0.06) / 0.14); return V(d * p[0], p[1] + face * lift, p[2] + (p[2] > 0.1 ? out * (1 - face) : 0) + face * reachIn).applyQuaternion(rot[B.chest]).add(place[B.chest]); }, dir = (p, d) => V(d * p[0], p[1], p[2]).applyQuaternion(rot[B.chest]);
       for (const [x, d] of [["L", 1], ["R", -1]]) {
-        const l = LIMB[`upper_arm${x}`], raise = G?.epaules ? G.epaules * G.w : 0, down = V(d * 0.55, -0.55, -0.6);
+        const l = limbs[`upper_arm${x}`], raise = G?.epaules ? G.epaules * G.w : 0, down = V(d * 0.55, -0.55, -0.6);
         const grip = (to, w, fingers, palm, pole = down) => { if (w <= 0) return; if (w < 1) { joint(l.K); to = place[l.E].clone().lerp(to, w); } const r = turn(HAND[x], V(-d, 0, 0), fingers, palm); reach(l, to, pole, Math.min(1, w * 3)); rot[l.E].slerp(r, w); };
         joint(l.A); joint(l.K); joint(l.E);
         const knee = place[B[`shin_${x}`]], hip = place[B[`thigh_${x}`]];
-        if (sit > 0) grip(hip.clone().lerp(knee, 0.62).add(V(d * 0.015, 0.1 + 0.02 * L.corpulence + (L.bas.forme === "pantalon" ? 0 : 0.04), 0)), s, V(-d * 0.15, -0.3, 1), V(0, -1, 0));
+        if (sit > 0) grip(hip.clone().lerp(knee, 0.62).add(V(d * 0.015, 0.1 + 0.02 * L.corpulence + (L.bas.forme === "pantalon" ? 0 : 0.04) + lap, 0)), s, V(-d * 0.15, -0.3, 1), V(0, -1, 0));
         if (wheels && moving > 0) { const a = (metres / 0.3) * 0.8 + 0.6; grip(V((d * 0.29) / k, (0.62 + 0.03 * Math.cos(a)) / k, (0.0 + 0.2 * Math.sin(a)) / k), moving, V(0, -0.7, 0.7), V(-d, 0, 0)); }
         if (stick && x === "R") {
           const a = (metres / (PACE * k)) * 2 * Math.PI, tip = V(-0.3, 0, ((ahead * (1 - s)) / k) + 0.17 + 0.17 * stride * Math.sin(a) + 0.3 * s), top = V(-0.265, 0.86 - 0.12 * s, tip.z - 0.02 - 0.05 * stride * Math.sin(a));
@@ -139,11 +141,18 @@ export function createCharacters(THREE) {
       }
       chainFrom(B.head); if (G?.epaules) for (const x of ["L", "R"]) { const e = G.epaules * G.w; for (const c of ["upper_arm", "forearm", "hand"]) place[B[`${c}_${x}`]].y += c === "upper_arm" ? e : e; }
       bones.forEach((x, i) => { x.position.copy(place[i]); x.quaternion.copy(rot[i]); });
-      bones[B.head].scale.setScalar(1 + Math.max(0, 1.5 - L.taille) * 0.55); // a child has a larger head
+      bones[B.head].scale.setScalar(person ? 1 : 1 + Math.max(0, 1.5 - L.taille) * 0.55); // a child has a larger head
       if (chair) for (const w of chair.wheels) w.rotation.x = metres / 0.3;
     }
+    /** The bones are a person's from now on, or the drawn body's again: `next` = { rest: the 16 places, front: how far the chest comes }, or null. */
+    function frame(next) {
+      if (next === person) return;
+      person = next; joints = next?.rest ?? rest; limbs = next ? limbsOf(joints) : LIMB; out = next ? Math.max(0, next.front - FRONT) : 0; lap = next?.lap ?? 0;
+      lift = next ? next.mouth.y - joints[B.chest].y - MOUTH[0] : 0; reachIn = next ? next.mouth.z - joints[B.chest].z - MOUTH[1] : 0; // a hand sent to the drawn mouth goes to this one
+      joints.forEach((r, i) => skeleton.boneInverses[i].makeTranslation(-r.x, -r.y, -r.z));
+    }
     wear(kept, own, n);
-    return { group, poseAt, wear, get look() { return L; }, dispose() { mesh.geometry.dispose(); skeleton.dispose(); for (const x of [chair?.g, stick]) x?.traverse((y) => y.geometry?.dispose()); group.removeFromParent(); } };
+    return { group, poseAt, wear, frame, get look() { return L; }, dispose() { mesh.geometry.dispose(); skeleton.dispose(); for (const x of [chair?.g, stick]) x?.traverse((y) => y.geometry?.dispose()); group.removeFromParent(); } };
   }
   return { character, dispose() { for (const m of [skin, steel, dark, wood]) m.dispose(); } };
 }

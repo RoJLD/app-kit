@@ -128,6 +128,7 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/lieux-view` | its 3D view (0.14.0): `createView(THREE, stage, options)` (`update(place, { sun, dark, extra })`, `zoom`, `render`, `dispose`), `buildScene(THREE, model, colors)`, the orbit camera. The app gives its own three.js |
 | `@hub/web-kit/client/lieux-quality` | how fine the image is (0.52.0, ADR-2026-12-27-lieux-quality-levels): `createQuality(THREE, { renderer, scene, camera, sun, even, effects })`, for an app that draws the scene itself; `createView` has it as `quality` |
 | `@hub/web-kit/client/characters`, `/client/characters-core`, `/client/characters-look` | a character (0.71.0, below): `createCharacters(THREE)` (a body on 16 bones, dressed and posed at any second), `lookOf`, the ready-made `LOOKS`, the twelve `GESTURES`; `lookPanel({ allure, own, onChange, three, say })`, the panel that dresses it |
+| `@hub/web-kit/client/person` | a person's body, of any age, build and face (0.73.0, below): `createPersons(THREE, { data, real, ready, lost })` answers what `createCharacters` does and falls back on it; `traitsOf`, `traitsFull`, `bodyOf`, `TRAITS`, `FACE` and `BUILD` are in `characters-core`; the shapes, `person/v1`, are the app's |
 | `@hub/web-kit/client/avatar`, `/client/avatar-panel` | a person's avatar (0.71.0, below), `avatar/v0`: `readAvatar(doc)` (the check, an `AvatarError` when it is not one), `apart`, `allureOf`, `keepTenue`, `wearTenue`, `dropTenue`, `wornOf`, `eyesOf`; `avatarPanel({ avatar, own, onChange, three })`, the outfits one likes and the panel that dresses |
 
 ## The last reads (the page)
@@ -376,7 +377,7 @@ routes.route("/", recordsRoutes({ db, lists: ["plants", "tasks"] }));
   field, the last write that arrives wins. A list in a record is one field. A record removed on one device and changed on
   the other comes back when the change arrives last. What the page compares is the record it had at the write, so a form
   says what it was opened with, below.
-- **A form gives `from`** (0.73.0): `const opened = records.get(list, id)` as it opens, then `records.put(list, { ...opened,
+- **A form gives `from`** (0.75.0): `const opened = records.get(list, id)` as it opens, then `records.put(list, { ...opened,
   ...typed }, { from: opened })`. Only what differs from `opened` is put, over the record as it is now. Without it, a form left
   open while the page reads the server again puts back the old value of every field it shows, over another device's change. A
   form that saves as it goes takes `records.get(list, id)` again as `opened` after each save. In `write([...])`, `from` goes beside
@@ -614,6 +615,30 @@ one.poseAt({ x: 0, y: 0, dir: 180, step: 0, stride: 0 }, { t: seconds, gesture: 
 - The body comes from BoneDry, under the MIT licence: `characters-LICENSE.txt` stays beside `characters-data.js`.
 - With a service worker, put in its `SHELL` the files the page imports: `avatar.js`, `avatar-panel.js`, `characters.js`,
   `characters-core.js`, `characters-data.js` (340 KB), `characters-look.js`, `panel.js` and `characters.css`.
+
+### A person's body (`@hub/web-kit/client/person`, 0.73.0)
+
+The same look, on a human body one shapes: an age, a build, a face. It has the character's poses, gestures, stick and wheelchair.
+
+```js
+import { createPersons } from "/kit/person.js";
+
+const data = async () => ({ info: await (await fetch("/person.json")).json(), bytes: await (await fetch("/person.bin")).arrayBuffer() });
+const all = createPersons(THREE, { data, real: () => wanted, ready: draw, lost: () => say("…") }), one = all.character(look, "#2f6fb0", 0);
+lookPanel({ allure: look, own: "#2f6fb0", onChange, three, person: { data, real: () => wanted } }); // the settings, too
+```
+
+- **The shapes are not in the kit** (`person/v1`: 2.1 MB, 1.3 MB on the wire): they are made from Anny, by Naver, under the Apache licence
+  2.0. The app that serves them carries that licence, and says that they were changed. `data` is asked once a page, and only when a
+  person is wanted; keep one function, since what it read is kept by it.
+- Until they are read, or when they cannot be (`lost`), the drawn character is there. `real()` is asked at each image.
+- `traits`, in a look and in an avatar's `corps`, all optional: `{ age, genre, muscle, gras, yeux, visage }`. `age` is in years, 10 to 80;
+  `genre` goes from 0, a man's body, to 1, a woman's; `visage` holds the details of `FACE` and `BUILD`, from -1 to 1. What is not said
+  is guessed from the look: a height under 1.50 m is a child's, white hair an old person's, hips from 0.35 on a woman's.
+- **`avatar/v0` stays `v0`**, and an avatar without traits reads as before. But an app whose kit is older than 0.73.0 drops them when
+  it writes the avatar back: where two apps share one avatar, update both.
+- A body is made again when its look changes: 50 to 100 ms on a computer. About 40 000 triangles each.
+- Not there: a child under 10, a face that moves, more than one cut of clothes.
 
 ## The AI entry (`@hub/web-kit/ai`, ADR-027)
 
@@ -1306,8 +1331,9 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 | `unlink` | the plan; `--apply` takes the folder off the hub |
 | `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access phone [--name <you>]` (0.57.0): the plan; `--apply` opens it to your own devices by Tailscale, which carries the address, and prints your way in with a QR code. `access me --apply` closes it at once, and takes back what `phone` had carried. `access key`: another way in for the owner |
 
-Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied: files
-an app keeps beside it (photos) are not. An update is refused when the code was changed in the folder, when it is not on
+Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied, but
+for the folders of `data/` the app names in `"beside": ["photos"]` (0.74.0): they are copied before an update, the last copy alone
+being kept, and a failed one puts back what it changed or erased there. An update is refused when the code was changed in the folder, when it is not on
 the branch the repo publishes, or when something still answers on the port. One command at a time starts or stops the server (`data/server.lock`,
 0.71.2): before, an app opened by its icon at the very end of an update could no longer be opened, stopped or updated by its own commands
 until the computer was restarted. `data/update.json` is there while an update runs: if the computer

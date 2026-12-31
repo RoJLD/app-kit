@@ -3,7 +3,8 @@
 //
 // avatar/v0, a TRIAL format (« v0 »: it may still change):
 //   { format, corps, tenue, tenues: [{ id, nom, tenue }] }
-//   corps: { taille, corpulence, hanches, peau, cheveux: { forme, couleur }, aide, porte }    the person: stays when the outfit changes
+//   corps: { taille, corpulence, hanches, peau, cheveux: { forme, couleur }, aide, porte, traits? }    the person: stays when the outfit changes
+//   traits: { age, genre, muscle, gras, yeux, visage: { "nez-large": -1 to 1, … } }, each one optional: the body of person.js (characters-core.js)
 //   tenue: { haut, bas: { forme, couleur }, chaussures, porte }                                what is put on and taken off
 // corps + tenue is a whole look, as `lookOf` gives it: `allureOf` and `apart` go from one to the other, nothing is lost.
 // It belongs to the person. Not to a scene, a show or a world: going back to an old version of one does not change one's clothes.
@@ -11,7 +12,8 @@
 
 /** @typedef {any} Any */
 /** @typedef {{ forme: string, couleur: string }} Formed */
-/** @typedef {{ taille: number, corpulence: number, hanches: number, peau: string, cheveux: Formed, aide: string | null, porte: string[] }} Corps */
+/** @typedef {{ age?: number, genre?: number, muscle?: number, gras?: number, yeux?: string, visage?: Record<string, number> }} Traits */
+/** @typedef {{ taille: number, corpulence: number, hanches: number, peau: string, cheveux: Formed, aide: string | null, porte: string[], traits?: Traits }} Corps */
 /** @typedef {{ haut: string, bas: Formed, chaussures: string, porte: string[] }} Tenue */
 /** @typedef {{ id: string, nom: string, tenue: Tenue }} Kept */
 /** @typedef {{ format: string, corps: Corps, tenue: Tenue, tenues: Kept[] }} Avatar */
@@ -43,11 +45,28 @@ const words = (v, at) => { must(Array.isArray(v) && v.length <= 12, at, "une lis
 /** @type {Reader} */
 const formed = (v, at) => { must(isObject(v), at, "manque"); return { forme: word(v.forme, `${at}.forme`), couleur: colour(v.couleur, `${at}.couleur`) }; };
 
+/** The traits that are said, each in its bounds. A detail of the face has a name and a number; one this kit does not know is kept. @param {Any} t @returns {Traits} */
+function readTraits(t) {
+  must(isObject(t), "corps.traits", "n'est pas un objet");
+  /** @type {Traits} */
+  const out = {}, said = (/** @type {string} */ k) => t[k] !== undefined;
+  if (said("age")) out.age = number(t.age, 10, 80, "corps.traits.age");
+  if (said("genre")) out.genre = number(t.genre, 0, 1, "corps.traits.genre");
+  if (said("muscle")) out.muscle = number(t.muscle, 0, 1, "corps.traits.muscle");
+  if (said("gras")) out.gras = number(t.gras, 0, 1, "corps.traits.gras");
+  if (said("yeux")) out.yeux = colour(t.yeux, "corps.traits.yeux");
+  if (said("visage")) {
+    must(isObject(t.visage) && Object.keys(t.visage).length <= 60, "corps.traits.visage", "60 détails au plus");
+    out.visage = Object.fromEntries(Object.entries(t.visage).map(([k, v]) => [word(k, "corps.traits.visage"), number(v, -1, 1, `corps.traits.visage.${k}`)]));
+  }
+  return out;
+}
 /** @param {Any} c @returns {Corps} */
 function readCorps(c) {
   must(isObject(c), "corps", "manque");
   return { taille: number(c.taille, 0.9, 2.1, "corps.taille"), corpulence: number(c.corpulence, 0, 1, "corps.corpulence"), hanches: number(c.hanches, 0, 1, "corps.hanches"), peau: colour(c.peau, "corps.peau"),
-    cheveux: formed(c.cheveux, "corps.cheveux"), aide: c.aide === null || c.aide === undefined ? null : word(c.aide, "corps.aide"), porte: words(c.porte, "corps.porte") };
+    cheveux: formed(c.cheveux, "corps.cheveux"), aide: c.aide === null || c.aide === undefined ? null : word(c.aide, "corps.aide"), porte: words(c.porte, "corps.porte"),
+    ...(c.traits === undefined || c.traits === null ? {} : { traits: readTraits(c.traits) }) };
 }
 /** @param {Any} t @param {string} at @returns {Tenue} */
 function readTenue(t, at) {
