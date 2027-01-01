@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { openSqlite, sqliteDb } from "../store/sqlite-node.ts";
 import { openingStore, type OpeningStore } from "../opening/state.ts";
 import { certificateFolder, doorPort, keyOpenToOthers } from "./certificate.ts";
-import { Refused, type AloneConfig } from "./config.ts";
+import { hereOf, Refused, type AloneConfig } from "./config.ts";
 import { qrLines } from "./qr.ts";
 import { answering } from "./server.ts";
 import type { Tailscale } from "./tailscale.ts";
@@ -119,7 +119,7 @@ export async function access(cfg: AloneConfig, ask: AccessAsk, tailscale: Tailsc
     } else if (what === "key") {
       if (before.level === "me") throw new Refused("the app asks nobody to sign in: no key is needed");
       const key = await s.ownerKey();
-      say(`your way in, for ten minutes and one use, at one or the other: http://127.0.0.1:${cfg.port}/#key=${key} or ${before.origin}/#key=${key}`);
+      say(`your way in, for ten minutes and one use, at one or the other: ${hereOf(cfg)}/#key=${key} or ${before.origin}/#key=${key}`);
     } else if (what === "private" || what === "internet") {
       s.allowed(what);
       const plan = await s.plan(ask.origin, ask.name);

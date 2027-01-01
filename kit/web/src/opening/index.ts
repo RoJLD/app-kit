@@ -18,7 +18,7 @@
 //
 // A person comes by an invitation of the owner, never by themselves. Node or Workers: no Node import.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
+import { Accounts, jsonBody, passkeyAuth, type AccountsOptions, type KeptSaid, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
 import { forwardedClient } from "../server/limit.ts";
 import type { SqlDb } from "../store/db.ts";
 import { LEVELS, OpeningRefused, openingStore, privateAddress, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
@@ -50,7 +50,9 @@ export interface OpeningOptions {
   /** The cookies' prefix, the app's own. */
   cookie: string;
   /** Keeps the trace of sign-ins and refusals (accounts' SIGN_IN_TRACE_MIGRATION, the app's): off by default. */
-  trace?: boolean;
+  trace?: AccountsOptions["trace"];
+  /** What the app says it keeps of people (accounts' KeptSaid). */
+  kept?: KeptSaid;
   /**
    * The furthest this app may ever be opened (OpeningStoreOptions). Below "internet", a request that comes by the app's
    * address from no private network is refused too, whatever the owner's proxy or tunnel lets through.
@@ -93,13 +95,14 @@ export function createOpening(options: OpeningOptions): Opening {
   const say: OpeningTexts = { ...OPENING_TEXTS, ...options.texts };
   const store = openingStore(db, options);
   const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm, care: options.care });
-  const mine = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  // This computer's own names (../server/node.ts says why each app may have one); no Node import here.
+  const mine = (host: string) => host.endsWith(`:${port}`) && /^(127\.0\.0\.1|localhost|[a-z0-9][a-z0-9-]{0,62}\.localhost):\d+$/.test(host);
   const hostOf = (request: Request) => request.headers.get("host") ?? new URL(request.url).host;
 
   /** Where a request came in: this computer, the app's address, or nowhere it answers. */
   const doorOf = (request: Request, state: OpeningState): string | null => {
     const host = hostOf(request);
-    if (mine.has(host)) return CARRIED.some((h) => request.headers.has(h)) ? null : `http://${host}`;
+    if (mine(host)) return CARRIED.some((h) => request.headers.has(h)) ? null : `http://${host}`;
     if (state.level === "me" || !state.origin || new URL(state.origin).host !== host) return null;
     // The app cannot see what carries its address, a private network or the whole internet; it sees who comes by it.
     if (store.atMost !== "internet" && !privateAddress(forwardedClient(request.headers.get("x-forwarded-for")) ?? "")) return null;
@@ -114,6 +117,7 @@ export function createOpening(options: OpeningOptions): Opening {
       // The address changed: the former one's sign-in goes.
       for (const known of doors.keys()) if (known.startsWith("https:")) doors.delete(known);
       const signIn = passkeyAuth(accounts, {
+        kept: options.kept,
         origin, name: options.name, cookie: options.cookie, lib: options.lib,
         // Nobody signs up alone: a code nobody has.
         invite: crypto.randomUUID(),

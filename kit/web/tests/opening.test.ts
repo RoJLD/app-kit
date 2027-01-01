@@ -300,6 +300,15 @@ it("asks its owner their passkey again before changing who gets in, and never on
   await here.opening.set("me");
 });
 
+it("answers at a name of its own on this computer, and there alone", async () => {
+  const { g } = await opened();
+  const at = (host: string, more = {}) => g.opening.admit(new Request(`http://${host}/api/health`, { headers: { host, ...more } }));
+  const port = new URL(HERE).port;
+  expect(await at(`garden.localhost:${port}`)).toBe(true);
+  expect(await at(`garden.localhost:${port}`, { "x-forwarded-for": "10.0.0.2" })).toBe(false);
+  for (const host of [`garden.localhost:1${port}`, `localhost.example.org:${port}`]) expect(await at(host)).toBe(false);
+});
+
 describe("an app that is never opened to the internet", () => {
   it("refuses the level, and reads a store that has it as closed", async () => {
     const g = garden({ atMost: "private" });

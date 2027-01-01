@@ -46,6 +46,8 @@ describe("devRequestAllowed", () => {
   it("takes a loopback Host, from the page itself or typed in the address bar", () => {
     expect(devRequestAllowed(get())).toBe(true);
     expect(devRequestAllowed(get(DEV_PATH, {}, "localhost:8820"))).toBe(true);
+    expect(devRequestAllowed(get(DEV_PATH, {}, "garden.localhost:8820"))).toBe(true);
+    expect(devRequestAllowed(get(DEV_PATH, {}, "localhost.example.org:8820"))).toBe(false);
     expect(devRequestAllowed(get(DEV_PATH, {}, "[::1]:8820"))).toBe(true);
     expect(devRequestAllowed(get(DEV_PATH, { "sec-fetch-site": "same-origin" }))).toBe(true);
     expect(devRequestAllowed(get(DEV_PATH, { "sec-fetch-site": "none" }))).toBe(true);

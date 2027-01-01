@@ -16,7 +16,7 @@ import { openingStore, publicOrigin, type Level, type OpeningState } from "../op
 import { openSqlite, sqliteDb } from "../store/sqlite-node.ts";
 import { Cloudflare, type Database } from "./cloudflare.ts";
 import { Refused, type AloneConfig } from "./config.ts";
-import { copiesOf, copyStore, putBack } from "./copies.ts";
+import { copiesOf, copyStore, goneSince, putBack, samePeople } from "./copies.ts";
 import { keptData } from "./uninstall.ts";
 import { contentOfFile, differences, readStore } from "./dump.ts";
 import { asToday } from "./entry.ts";
@@ -113,7 +113,7 @@ async function seedFrom(cfg: AloneConfig, copy: string, today: string, origin: s
   dropSeed(cfg);
   copyFileSync(copy, seed);
   try {
-    asToday(seed, today);
+    asToday(seed, today, goneSince(cfg, copy));
     const key = await withOpening(seed, cfg.localUser, async (s) => {
       await s.open("internet", origin, name);
       const key = await s.ownerKey();
@@ -340,8 +340,8 @@ async function putStore(c: PlaceContext, copy: string, opening: OpeningState | n
     putBack(cfg, copy);
     const lost = differences(contentOfFile(copy), contentOfFile(cfg.store));
     if (lost.length) throw new Error(`the store is not the copy: ${lost.join(", ")}`);
-    if (!asToday(cfg.store, today !== undefined ? today : broken ? null : aside) && hasWaysIn(copy)) {
-      c.say("nothing here says who gets in today: whoever could when this copy was made can again, a device or a person taken off since included. Look at the people and their devices");
+    if (!asToday(cfg.store, today !== undefined ? today : broken ? null : aside, goneSince(cfg, copy)) && hasWaysIn(copy)) {
+      c.say("nothing here says who gets in today: whoever could when this copy was made can again, a device taken off since included, and a person too if no copy was made after they left. Look at the people and their devices");
     }
     if (opening) {
       await withOpening(cfg.store, cfg.localUser, async (s) => {
@@ -354,6 +354,7 @@ async function putStore(c: PlaceContext, copy: string, opening: OpeningState | n
     }
     await startServer(cfg, c.waitMs);
     await stopServer(cfg, c.exec, c.platform);
+    samePeople(cfg);
   } catch (e) {
     await stopServer(cfg, c.exec, c.platform);
     putBack(cfg, aside);

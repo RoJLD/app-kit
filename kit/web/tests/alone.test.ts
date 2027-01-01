@@ -12,7 +12,7 @@ import { ACCOUNTS_MIGRATION } from "../src/accounts/index.ts";
 import { execFile, type Exec } from "../src/ai/node.ts";
 import { OPENING_MIGRATION, openingStore } from "../src/opening/state.ts";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
-import { readConfig, readLink } from "../src/alone/config.ts";
+import { hereOf, readConfig, readLink } from "../src/alone/config.ts";
 import { closeCopies, copiesOf, copyFolder, copyStore, dailyCopy, folderCopiesOf, putBack, putFolderBack } from "../src/alone/copies.ts";
 import { runAlone, type AloneOptions } from "../src/alone/index.ts";
 import { fetchKit, layKit, readKit } from "../src/alone/kit.ts";
@@ -115,6 +115,12 @@ afterEach(async () => {
 });
 
 describe("open, stop and status", () => {
+  it("opens the page at a name of the app's own when it says so, but on a Mac", () => {
+    const cfg = { ...readConfig(root), app: "garden", port: 8830 };
+    expect([hereOf(cfg, "win32"), hereOf({ ...cfg, ownName: true }, "win32"), hereOf({ ...cfg, ownName: true }, "darwin")])
+      .toEqual(["http://127.0.0.1:8830", "http://garden.localhost:8830", "http://127.0.0.1:8830"]);
+  });
+
   it("starts the server alone, shows the page, and finds it again the next time", async () => {
     process.env.HUB_ROOT = "/somewhere";
     try { expect(await run("open")).toBe(0); } finally { delete process.env.HUB_ROOT; }

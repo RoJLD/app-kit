@@ -212,6 +212,10 @@ export function createSignIn(options = {}) {
     async sessions() {
       return (await get("sessions")).sessions;
     },
+    /** What is kept of somebody and how long, in days: `{ sessionDays, idleDays, traceDays, copyDays, more }`, signed in or not. */
+    async kept() {
+      return get("kept");
+    },
     /** What happened on the account lately, the newest first: `[{ at, kind, device }]`; none when the app keeps no trace. */
     async events() {
       return (await get("events")).events;

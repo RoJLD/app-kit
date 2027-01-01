@@ -15,6 +15,7 @@
 //   POST /auth/logout
 //   GET  /auth/sessions                                  the account's open sessions: {id, device, createdAt, expiresAt, current}
 //   POST /auth/sessions/close   {id}                     one of them ended, by its id in that list
+//   GET  /auth/kept                                      what is kept of somebody and how long, signed in or not
 //   GET  /auth/events                                    the account's last events, when the app keeps the trace
 //   POST /auth/logout/others                            every other session of the account ended: {ended}
 //   POST /auth/recheck/options, /verify {response}       with `care`: the signed-in person checked again by their passkey
@@ -215,8 +216,8 @@ export interface AccountsOptions {
   now?: () => Date;
   /** The sessions' table: `auth_sessions` by default, `sessions` for a store made before this piece (Radar). */
   sessions?: "auth_sessions" | "sessions";
-  /** Keeps the trace of sign-ins and refusals (SIGN_IN_TRACE_MIGRATION): off by default. */
-  trace?: boolean;
+  /** Keeps the trace of sign-ins and refusals (SIGN_IN_TRACE_MIGRATION): off by default. `{ days }`: how long, 1 to 365; TRACE_DAYS with `true`. */
+  trace?: boolean | { days: number };
   /** Tells the app's owner of an unusual number of refusals, whoever they come from. Needs the trace, which counts them. */
   alarm?: SignInAlarm;
   /** Ends the sessions nobody uses, asks the passkey again before a serious act, tells of a new device (SESSION_CARE_MIGRATION): off by default. */
@@ -235,6 +236,14 @@ export interface SignInAlarm {
   quietHours?: number;
 }
 
+/** What an app keeps of people that the sign-in cannot know. */
+export interface KeptSaid {
+  /** How long a copy of the data is kept, so how long what was erased is still in one. 14 with the kit's own copies. */
+  copyDays?: number;
+  /** The app's own sentences, as they are shown: « Les repas et leurs photos, jusqu'à leur suppression. » */
+  more?: string[];
+}
+
 /** A session's id as its owner sees it. */
 const SHOWN = 12;
 
@@ -244,6 +253,7 @@ export class Accounts {
   private readonly now: () => Date;
   private readonly sessions: string;
   private readonly trace: boolean;
+  private readonly traceDays: number;
   private readonly alarm: SignInAlarm | undefined;
   readonly care: SessionCare | undefined;
 
@@ -251,7 +261,9 @@ export class Accounts {
     this.db = db;
     this.now = options.now ?? (() => new Date());
     this.sessions = options.sessions === "sessions" ? "sessions" : "auth_sessions";
-    this.trace = options.trace === true;
+    this.trace = Boolean(options.trace);
+    this.traceDays = typeof options.trace === "object" ? options.trace.days : TRACE_DAYS;
+    if (!(Number.isInteger(this.traceDays) && this.traceDays >= 1 && this.traceDays <= 365)) throw new Error("Accounts: the trace is kept 1 to 365 days");
     this.alarm = options.alarm;
     this.care = options.care;
     if (this.care && !((this.care.idleDays ?? IDLE_DAYS) > 0 && (this.care.freshMinutes ?? FRESH_MINUTES) > 0)) throw new Error("Accounts: care's idleDays and freshMinutes are above 0");
@@ -441,7 +453,7 @@ export class Accounts {
   async note(kind: EventKind, who: { userId?: string | null; device?: string | null; token?: string } = {}): Promise<void> {
     if (!this.trace) return;
     await this.db.batch([
-      { sql: "DELETE FROM auth_events WHERE at < ?", params: [this.iso(-TRACE_DAYS * 86_400_000)] },
+      { sql: "DELETE FROM auth_events WHERE at < ?", params: [this.iso(-this.traceDays * 86_400_000)] },
       {
         sql: "INSERT INTO auth_events (at, kind, user_id, device, session) VALUES (?, ?, ?, ?, ?)",
         params: [this.iso(), kind, who.userId ?? null, who.device ?? null, who.token ? (await sha256(who.token)).slice(0, SHOWN) : null],
@@ -471,12 +483,17 @@ export class Accounts {
     }
   }
 
+  /** What this piece keeps of somebody, and how long, in days; null for what the app does not keep. */
+  kept(): { sessionDays: number; idleDays: number | null; traceDays: number | null } {
+    return { sessionDays: SESSION_DAYS, idleDays: this.care ? (this.care.idleDays ?? IDLE_DAYS) : null, traceDays: this.trace ? this.traceDays : null };
+  }
+
   /** The last events, the newest first: a person's, or everybody's and the refusals for the app's owner. None without the trace. */
   async events({ userId, limit = 50 }: { userId?: string; limit?: number } = {}): Promise<SignInEvent[]> {
     if (!this.trace) return [];
     const rows = await this.db.all<{ at: string; kind: EventKind; user_id: string | null; device: string | null }>(
-      `SELECT at, kind, user_id, device FROM auth_events ${userId === undefined ? "" : "WHERE user_id = ? "}ORDER BY id DESC LIMIT ?`,
-      userId === undefined ? [limit] : [userId, limit],
+      `SELECT at, kind, user_id, device FROM auth_events WHERE at >= ? ${userId === undefined ? "" : "AND user_id = ? "}ORDER BY id DESC LIMIT ?`,
+      [this.iso(-this.traceDays * 86_400_000), ...(userId === undefined ? [] : [userId]), limit],
     );
     return rows.map((r) => ({ at: r.at, kind: r.kind, userId: r.user_id, device: r.device }));
   }
@@ -529,6 +546,8 @@ export interface PasskeyConfig {
    * it is there: with `invitations`, it makes the first account alone.
    */
   invite?: string;
+  /** What the app says it keeps, beside this piece's own (GET /auth/kept, shown by the account panel). */
+  kept?: KeptSaid;
   /** Each new account needs an invitation of its own, which serves once and ends by itself (./invitations.ts). */
   invitations?: Invitations;
   /** Who may invite: the account made first by default. */
@@ -898,6 +917,9 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
       return c.json({ withdrawn: id });
     });
   }
+
+  // Said to whoever asks: one may want to know before giving a name.
+  routes.get("/auth/kept", (c) => c.json({ ...accounts.kept(), copyDays: cfg.kept?.copyDays ?? null, more: cfg.kept?.more ?? [] }));
 
   routes.get("/auth/events", async (c) => {
     const userId = await currentUser(c);

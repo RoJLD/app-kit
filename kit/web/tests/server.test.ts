@@ -65,6 +65,8 @@ describe("the Node server's Host check", () => {
 
   it("answers no other host unless the app names it (an HTTPS proxy's)", async () => {
     expect(hostAllowed("app.example.ts.net", PORT)).toBe(false);
+    expect(hostAllowed(`garden.localhost:${PORT}`, PORT)).toBe(true);
+    for (const not of [`garden.localhost:${PORT + 1}`, `a.b.localhost:${PORT}`, `localhost.example.org:${PORT}`, `xlocalhost:${PORT}`, `.localhost:${PORT}`, "garden.localhost"]) expect(hostAllowed(not, PORT)).toBe(false);
     expect(hostAllowed(undefined, PORT)).toBe(false);
     expect(hostAllowed("", PORT)).toBe(false);
     const app = server({ allowedHosts: [hostOf("https://app.example.ts.net")] });

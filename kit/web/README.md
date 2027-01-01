@@ -1060,6 +1060,16 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   member's (`mayActFor(caller, memberId)`).
 - **`attach(token, userId)`** gives an account the member's place when they sign in with their link in hand: their history
   stays, the link ends. A second organiser joins so: added, invited by their link, signed in, then `setRole`.
+- **What is kept of people** (0.81.0). Three pieces:
+  - the trace lasts as long as the app says: `trace: { days: 30 }`, 1 to 365, 90 with `true`;
+  - the account panel says what is kept and how long, under « Ce que l'app garde », from what the app really does. The app adds
+    what the sign-in cannot know: `kept: { copyDays: 14, more: ["Les repas et leurs photos, jusqu'à leur suppression."] }` in
+    `passkeyAuth` or `createOpening`. `GET /auth/kept` (`signIn.kept()`) answers somebody signed out too. It states facts; it is
+    no legal notice;
+  - an account erased does not come back with an older copy (`node tools/app.mjs restore`), even when the store is lost: each copy notes, in
+    `copies.json`, the ids gone since the one before, nothing else of them. Somebody erased after the last copy, on a store
+    lost before the next, does come back: the command says so. Only the account and what hangs on it by a foreign key
+    with `ON DELETE CASCADE` goes: give the app's own tables one. Nor does an invitation that served come back.
 - **The care of the sessions** (0.80.0), off by default: add `SESSION_CARE_MIGRATION`, then `new Accounts(db, { care: {} })` or
   `createOpening({ ..., care: {} })`. Three things:
   - a session nobody used for 14 days ends (`idleDays`), before its 30 days;
@@ -1100,6 +1110,13 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
 - **The cookies' names** (0.27.0): behind HTTPS they start with `__Host-`, so no neighbour address can plant one. Taking
   0.27.0 asks each person who came by HTTPS to sign in once more. Apps on one host name still receive each other's cookies,
   whatever their port: give each app its own prefix, and its own host name where you can.
+- **A name of its own on this computer** (0.82.0): `"alone": { ..., "own_name": true }` in `kit.json` opens the page at
+  `http://<app>.localhost:<port>`, where the other apps' cookies do not go. Every server of the kit answers there, asked or
+  not. Chrome, Edge and Firefox find the name by themselves; on a Mac the page stays at 127.0.0.1, which Safari needs. **A browser
+  keeps a page's data by address**: an app already in use at 127.0.0.1 would look empty of what it keeps in the browser (settings,
+  writes waiting, notifications, the installed app, passkeys made on this computer), so this is for a new app, or for one
+  that keeps nothing there. For the phone, where the apps share the computer's name, give each its own with `access private --at
+  https://garden.example.org`, carried by a proxy of yours.
 - **What the page says when it fails** (0.22.0): each error of `createSignIn()` has a message to show as it is, in French
   or in your `texts` (`PASSKEY_TEXTS`; `PASSKEY_TEXTS_TU` for an app that says « tu », 0.32.0; `saysPasskey(...)`
   of either for a page that says « passkey », 0.33.0), whether the server, the

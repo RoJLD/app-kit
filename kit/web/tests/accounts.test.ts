@@ -52,6 +52,18 @@ function browser(app: Hono, { origin = ORIGIN as string | null, keys = device(OR
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("keeps the trace as long as the app says", async () => {
+  const raw = openSqlite(":memory:");
+  raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION);
+  const db = sqliteDb(raw), clock = { at: Date.UTC(2027, 0, 1) }, accounts = new Accounts(db, { now: () => new Date(clock.at), trace: { days: 7 } });
+  await accounts.note("refused-invite");
+  clock.at += 8 * 86_400_000;
+  expect(await accounts.events()).toEqual([]);
+  await accounts.note("refused-invite");
+  expect(await db.all("SELECT 1 FROM auth_events")).toHaveLength(1);
+  for (const days of [0, 1.5, 400]) expect(() => new Accounts(db, { trace: { days } })).toThrow("1 to 365");
+});
+
 describe("the care of the sessions", () => {
   const AT = "https://house.example.org";
   const DAY = 86_400_000;

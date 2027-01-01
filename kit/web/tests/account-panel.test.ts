@@ -54,6 +54,27 @@ beforeEach(async () => {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+describe("what the app keeps", () => {
+  it("is said from what the app really does, its own sentences among them", async () => {
+    const file = openSqlite(":memory:");
+    file.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION);
+    const kept = new Accounts(sqliteDb(file), { trace: { days: 30 }, care: { idleDays: 7 } });
+    const routes = passkeyAuth(kept, { origin: ORIGIN, name: "Garden", cookie: "garden", lib: {} as WebAuthnLib, kept: { copyDays: 14, more: ["Les plantes et leurs photos."] } }).routes;
+    const asks = signIn.kept;
+    const say = { ...signIn, kept: async () => (await routes.request("/auth/kept")).json() } as typeof signIn;
+    expect(await asks()).toEqual({ sessionDays: 30, idleDays: null, traceDays: 90, copyDays: null, more: [] });
+    await mountAccount("#here", { signIn: say });
+    const lines = [...host.querySelectorAll("details")].at(-1)!.textContent!;
+    for (const words of [ACCOUNT_TEXT.kept, "pendant 7 jours", "refus, 30 jours", "Les plantes et leurs photos.", "encore 14 jours"]) expect(lines).toContain(words);
+  });
+
+  it("is not said by a server from before", async () => {
+    await mountAccount("#here", { signIn: { ...signIn, kept: async () => { throw new Error("404"); } } });
+    expect(host.textContent).not.toContain(ACCOUNT_TEXT.kept);
+    expect(host.hidden).toBe(false);
+  });
+});
+
 describe("an account's safety", () => {
   it("shows the keys, the devices signed in with one's own named, and what happened", async () => {
     await mountAccount("#here", { signIn });
@@ -62,7 +83,7 @@ describe("an account's safety", () => {
     expect(rows[0]).toMatch(/^PC Windows créée le /);
     expect(rows.some((r) => /^Android depuis le .*Déconnecter$/.test(r))).toBe(true);
     expect(rows.some((r) => /^Appareil inconnu depuis le .* · celui-ci/.test(r))).toBe(true);
-    expect(rows.at(-1)).toMatch(/ · connexion · Android$/);
+    expect(rows.some((r) => / · connexion · Android$/.test(r))).toBe(true);
   });
 
   it("takes the page's own words and the class of its buttons", async () => {
