@@ -590,6 +590,11 @@ export interface PasskeyConfig {
   kept?: KeptSaid;
   /** Each new account needs an invitation of its own, which serves once and ends by itself (./invitations.ts). */
   invitations?: Invitations;
+  /**
+   * With `invitations` and no `invite`: the first account is whoever comes first, with no code. For a server its owner alone
+   * reaches until then; on a public address, set `invite`.
+   */
+  firstFree?: boolean;
   /** Who may invite: the account made first by default. */
   mayInvite?: (userId: string) => boolean | Promise<boolean>;
   /** Called once a new account exists, its first passkey checked. */
@@ -716,13 +721,16 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   // Their hashes are compared, so the time taken says nothing of the code.
   const sharedCode = async (given: unknown) => (await sha256(typeof given === "string" ? given : "")) === (await sha256(cfg.invite!));
   const { invitations } = cfg;
+  /** Nobody is here yet, and the first to come needs no code. */
+  const freeNow = async () => Boolean(cfg.firstFree) && !cfg.invite && (await accounts.count()) === 0;
   const admits: PasskeyAuth["admits"] = async (given, userId = "") => {
     if (!invitations) return !cfg.invite || sharedCode(given);
+    if (await freeNow()) return true;
     if (cfg.invite && (await sharedCode(given))) return (await accounts.count()) === 0;
     return invitations.hold(given, userId);
   };
-  // With no account yet, the shared code alone let them come this far.
-  const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0);
+  // With no account yet, the shared code alone, or `firstFree`, let them come this far.
+  const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0) || (await freeNow());
   const mayInvite = async (userId: string) => (cfg.mayInvite ? cfg.mayInvite(userId) : (await accounts.firstUser()) === userId);
   const enter: PasskeyAuth["enter"] = async (c, userId, { isNew = false } = {}) => {
     if (isNew) await cfg.onNewUser?.(userId);
@@ -948,6 +956,8 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
       if (typeof who !== "string") return who;
       const label = shortText((await jsonBody(c))?.name);
       if (!label) return c.json({ error: say.name, field: "name" }, 400);
+      const no = await unsure(c);
+      if (no) return no;
       return c.json(await invitations.draw(label, { by: who }), 201);
     });
     routes.post("/auth/invitations/withdraw", async (c) => {
@@ -975,7 +985,7 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return c.json({ mode: "passkey", user: await userOut(userId), passkeys });
   });
 
-  routes.get("/auth/mode", (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || invitations) }));
+  routes.get("/auth/mode", async (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || (invitations && !(await freeNow()))) }));
 
   return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, takesIn, unsure, enter };
 }

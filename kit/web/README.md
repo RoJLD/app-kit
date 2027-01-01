@@ -1089,7 +1089,10 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   `INVITATIONS_MIGRATION`, then `passkeyAuth(accounts, { ..., invite, invitations: new Invitations(db) })`: `invite` then makes the
   first account alone, and each other person needs a code of their own, seven days, one use. On the page, `signIn.drawInvitation(name)` answers
   `{ code }`, shown once; `signIn.invitations()` lists those under way and says whether this person may invite, and
-  `signIn.withdrawInvitation(id)` ends one. The first account invites, or whoever `mayInvite(userId)` says. The accounts
+  `signIn.withdrawInvitation(id)` ends one. Since 0.83.0 the account panel (`mountAccount`) does all three for who may invite, drawing
+  a code asks their passkey again with `care`, and `signIn.mode()` tells the sign-up form whether to ask for a code (`{ invite }`). An app whose
+  owner alone reaches it at first says `firstFree: true` in place of `invite`: whoever comes first makes the first account with no code.
+  On a public address, keep `invite`. The first account invites, or whoever `mayInvite(userId)` says. The accounts
   already made do not change. An app with the opening setting has invitations of its own (below) and needs none of this.
 - **A lost device**: an organiser calls `releaseAccount(space, memberId)`, then draws a personal link; the person signs up
   again and finds their place and history. A second passkey (`register()` while signed in) avoids it: from the device they
