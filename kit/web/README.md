@@ -1061,7 +1061,10 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
 - **`attach(token, userId)`** gives an account the member's place when they sign in with their link in hand: their history
   stays, the link ends. A second organiser joins so: added, invited by their link, signed in, then `setRole`.
 - **What is kept of people** (0.81.0). Three pieces:
-  - the trace lasts as long as the app says: `trace: { days: 30 }`, 1 to 365, 90 with `true`;
+  - the trace lasts as long as the app says: `trace: { days: 30 }`, 1 to 365, 90 with `true`. Since 0.82.1 what is past its time goes
+    even when nobody comes: `createOpening` sees to it every hour. **An app that builds `Accounts` itself calls `tidyHourly(accounts)`
+    once as its Node server starts**, and on Cloudflare `accounts.tidy()` in its `scheduled()`; otherwise it goes with the next
+    call to `/auth/*`. An app that is stopped erases at its next start;
   - the account panel says what is kept and how long, under « Ce que l'app garde », from what the app really does. The app adds
     what the sign-in cannot know: `kept: { copyDays: 14, more: ["Les repas et leurs photos, jusqu'à leur suppression."] }` in
     `passkeyAuth` or `createOpening`. `GET /auth/kept` (`signIn.kept()`) answers somebody signed out too. It states facts; it is

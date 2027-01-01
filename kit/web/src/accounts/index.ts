@@ -483,6 +483,31 @@ export class Accounts {
     }
   }
 
+  /**
+   * Erases what is past its time: the events, the sessions, the challenges. A new event or session does so too, but an app
+   * nobody comes to has none, and would keep the old ones. tidyHourly() calls it on Node; the sign-in's own routes, once an
+   * hour at most, wherever the app runs; on Cloudflare, an app nobody opens needs its scheduled() to call it.
+   */
+  async tidy(): Promise<void> {
+    await this.db.batch([
+      ...(this.trace ? [{ sql: "DELETE FROM auth_events WHERE at < ?", params: [this.iso(-this.traceDays * 86_400_000)] }] : []),
+      { sql: `DELETE FROM ${this.sessions} WHERE expires_at < ?`, params: [this.iso()] },
+      ...(this.care
+        ? [
+            { sql: `DELETE FROM ${this.sessions} WHERE token_hash IN (SELECT token_hash FROM auth_session_care WHERE seen_at <= ?)`, params: [this.iso(-(this.care.idleDays ?? IDLE_DAYS) * 86_400_000)] },
+            { sql: `DELETE FROM auth_session_care WHERE token_hash NOT IN (SELECT token_hash FROM ${this.sessions})`, params: [] },
+          ]
+        : []),
+      { sql: "DELETE FROM auth_challenges WHERE expires_at < ?", params: [this.iso()] },
+    ]);
+    this.#tidied = this.now().getTime();
+  }
+  #tidied = 0;
+  /** tidy(), unless this copy of the app did within the hour. */
+  async tidyIfDue(): Promise<void> {
+    if (this.now().getTime() - this.#tidied >= 3_600_000) await this.tidy();
+  }
+
   /** What this piece keeps of somebody, and how long, in days; null for what the app does not keep. */
   kept(): { sessionDays: number; idleDays: number | null; traceDays: number | null } {
     return { sessionDays: SESSION_DAYS, idleDays: this.care ? (this.care.idleDays ?? IDLE_DAYS) : null, traceDays: this.trace ? this.traceDays : null };
@@ -501,6 +526,21 @@ export class Accounts {
   async closeSession(token: string | undefined): Promise<void> {
     if (token) await this.db.run(`DELETE FROM ${this.sessions} WHERE token_hash = ?`, [await sha256(token)]);
   }
+}
+
+/** On Node: tidy() now and every hour, for as long as the app runs; it keeps no process alive. Answers how to stop. createOpening does it. */
+export function tidyHourly(accounts: Accounts, say: (line: string) => void = console.warn): () => void {
+  // Workers have no clock of their own between two requests: the sign-in's routes and scheduled() do it there.
+  if (globalThis.navigator?.userAgent === "Cloudflare-Workers") return () => undefined;
+  let said = false;
+  const work = () => void accounts.tidy().catch((e: unknown) => {
+    if (!said) say(`sign-in: what is past its time could not be erased, tried again every hour: ${(e as Error).message}`);
+    said = true;
+  });
+  work();
+  const timer = setInterval(work, 3_600_000) as unknown as { unref?: () => void };
+  timer.unref?.();
+  return () => clearInterval(timer as unknown as number);
 }
 
 /** The four calls of @simplewebauthn/server this piece makes: the app passes the module, a test passes its own. */
@@ -698,6 +738,7 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
       await note(c, "refused-origin");
       return c.json({ error: say.origin }, 403);
     }
+    await accounts.tidyIfDue().catch(() => undefined); // a sign-in never fails for it: the next hour tries again
     await next();
     c.res.headers.set("Cache-Control", "no-store");
   });
