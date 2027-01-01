@@ -260,12 +260,13 @@ describe("invitations of one use", () => {
 
   it("with `firstFree`, lets the first come with no code, and nobody after", async () => {
     const raw = openSqlite(":memory:");
-    raw.exec(ACCOUNTS_MIGRATION + INVITATIONS_MIGRATION + SIGN_IN_TRACE_MIGRATION);
+    // An app with an `invitations` table of its own names the kit's otherwise.
+    raw.exec(`CREATE TABLE invitations (id TEXT);${ACCOUNTS_MIGRATION}${INVITATIONS_MIGRATION.replaceAll(/invitations(?=_user| \()/g, "sign_up_codes")}${SIGN_IN_TRACE_MIGRATION}`);
     const db = sqliteDb(raw), accounts = new Accounts(db, { trace: true, localUser: "local" });
     // What this computer wrote before the accounts: nobody's.
     await db.run("INSERT INTO users (id, display_name, created_at) VALUES ('local', 'Moi', '2026-01-01')");
     let u = 0;
-    const made = (more: object) => new Hono().route("/", passkeyAuth(accounts, { origin: ORIGIN, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}`, invitations: new Invitations(db), ...more }).routes);
+    const made = (more: object) => new Hono().route("/", passkeyAuth(accounts, { origin: ORIGIN, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}`, invitations: new Invitations(db, { table: "sign_up_codes" }), ...more }).routes);
     await expect(browser(made({})).register({ displayName: "Alice" })).rejects.toThrow("incorrect");
     // `invite` set, the first account needs it all the same.
     await expect(browser(made({ firstFree: true, invite: "first-code" })).register({ displayName: "Alice" })).rejects.toThrow("incorrect");

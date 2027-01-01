@@ -1093,7 +1093,8 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   a code asks their passkey again with `care`, and `signIn.mode()` tells the sign-up form whether to ask for a code (`{ invite }`). An app whose
   owner alone reaches it at first says `firstFree: true` in place of `invite`: whoever comes first makes the first account with no code.
   On a public address, keep `invite`. An app used on its computer before it had accounts names the id it wrote then,
-  `new Accounts(db, { localUser: "local" })`, so that row is not taken for the first account. The first account invites, or whoever `mayInvite(userId)` says. The accounts
+  `new Accounts(db, { localUser: "local" })`, so that row is not taken for the first account. An app that
+  has an `invitations` table already: `new Invitations(db, { table: "sign_up_codes" })`, and the same name in its migration. The first account invites, or whoever `mayInvite(userId)` says. The accounts
   already made do not change. An app with the opening setting has invitations of its own (below) and needs none of this.
 - **A lost device**: an organiser calls `releaseAccount(space, memberId)`, then draws a personal link; the person signs up
   again and finds their place and history. A second passkey (`register()` while signed in) avoids it: from the device they
