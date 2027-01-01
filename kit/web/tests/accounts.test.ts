@@ -447,6 +447,29 @@ describe("the trace of sign-ins and refusals", () => {
     expect(await accounts.events()).toEqual([]);
   });
 
+  it("tells the owner once of an unusual hour of refusals, and at once of a client stopped", async () => {
+    const { db } = host(undefined, undefined, undefined, true);
+    const clock = { at: Date.parse("2027-01-01T10:00:00Z") };
+    const told: number[] = [];
+    const watched = () => new Accounts(db, { trace: true, now: () => new Date(clock.at), alarm: { max: 3, tell: (n) => { told.push(n); throw new Error("no way out"); } } });
+    // Two copies of the app, one trace.
+    const [a, b] = [watched(), watched()];
+    await a.note("refused-sign-in");
+    clock.at += 3_600_000;
+    for (const copy of [a, b]) await copy.note("refused-invite");
+    expect(told).toEqual([]); // the first is an hour old
+    for (const copy of [a, b, a]) await copy.note("refused-sign-in");
+    expect(told).toEqual([3]);
+    clock.at += 7 * 3_600_000;
+    await b.note("sign-in");
+    expect(told).toEqual([3]);
+    await b.note("refused-too-many");
+    expect(told).toEqual([3, 1]);
+    expect((await a.events()).filter((e) => e.kind === "alarm")).toHaveLength(2);
+    expect(() => new Accounts(db, { alarm: { tell: () => undefined } })).toThrow(/trace/);
+    expect(() => new Accounts(db, { trace: true, alarm: { max: 501, tell: () => undefined } })).toThrow(/500/);
+  });
+
   it("notes who comes in, what is refused and what is closed, with no name, code or address", async () => {
     const { app, db, accounts } = host({ invite: "open-sesame" }, undefined, undefined, true);
     const a = browser(app);

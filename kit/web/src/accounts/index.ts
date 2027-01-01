@@ -91,10 +91,13 @@ CREATE INDEX IF NOT EXISTS auth_events_user ON auth_events (user_id, id);
 /** How long an event is kept, and how many refusals at most. */
 export const TRACE_DAYS = 90;
 export const TRACE_REFUSALS = 500;
+/** The refusals within an hour that the alarm finds unusual. */
+export const ALARM_REFUSALS = 20;
 
 export type EventKind =
   | "sign-up" | "sign-in" | "sign-out" | "sessions-closed" | "passkey-added" | "passkey-removed"
-  | "refused-sign-in" | "refused-invite" | "refused-origin" | "refused-too-many";
+  | "refused-sign-in" | "refused-invite" | "refused-origin" | "refused-too-many"
+  | "alarm";
 
 export interface SignInEvent {
   at: string;
@@ -169,6 +172,20 @@ export interface AccountsOptions {
   sessions?: "auth_sessions" | "sessions";
   /** Keeps the trace of sign-ins and refusals (SIGN_IN_TRACE_MIGRATION): off by default. */
   trace?: boolean;
+  /** Tells the app's owner of an unusual number of refusals, whoever they come from. Needs the trace, which counts them. */
+  alarm?: SignInAlarm;
+}
+
+export interface SignInAlarm {
+  /**
+   * Called with the refusals of the last hour: once, then not again for `quietHours`. The app sends it where its owner
+   * reads (../alerts). What it throws changes nothing to the answer.
+   */
+  tell: (refusals: number) => unknown;
+  /** The refusals within an hour that are unusual: 20 by default. A client stopped by the rate limit is, at once. */
+  max?: number;
+  /** 6 by default. */
+  quietHours?: number;
 }
 
 /** A session's id as its owner sees it. */
@@ -180,12 +197,16 @@ export class Accounts {
   private readonly now: () => Date;
   private readonly sessions: string;
   private readonly trace: boolean;
+  private readonly alarm: SignInAlarm | undefined;
 
   constructor(db: SqlDb, options: AccountsOptions = {}) {
     this.db = db;
     this.now = options.now ?? (() => new Date());
     this.sessions = options.sessions === "sessions" ? "sessions" : "auth_sessions";
     this.trace = options.trace === true;
+    this.alarm = options.alarm;
+    if (this.alarm && !this.trace) throw new Error("Accounts: the alarm counts what the trace keeps: trace: true");
+    if (this.alarm && !((this.alarm.max ?? ALARM_REFUSALS) >= 1 && (this.alarm.max ?? ALARM_REFUSALS) <= TRACE_REFUSALS)) throw new Error(`Accounts: the alarm's max is from 1 to ${TRACE_REFUSALS}, what the trace keeps`);
   }
 
   private iso(offsetMs = 0): string {
@@ -333,6 +354,24 @@ export class Accounts {
         params: [],
       },
     ]);
+    if (this.alarm && kind.startsWith("refused-")) await this.ring(this.alarm, kind);
+  }
+
+  /** Tells the owner when the last hour's refusals are unusual. The write decides, so of two copies of the app one tells. */
+  private async ring({ tell, max = ALARM_REFUSALS, quietHours = 6 }: SignInAlarm, kind: EventKind): Promise<void> {
+    const hour = this.iso(-3_600_000);
+    const { changes } = await this.db.run(
+      `INSERT INTO auth_events (at, kind) SELECT ?, 'alarm' WHERE NOT EXISTS (SELECT 1 FROM auth_events WHERE kind = 'alarm' AND at > ?)
+       AND (SELECT COUNT(*) FROM auth_events WHERE kind LIKE 'refused-%' AND at > ?) >= ?`,
+      [this.iso(), this.iso(-quietHours * 3_600_000), hour, kind === "refused-too-many" ? 1 : max],
+    );
+    if (!changes) return;
+    const { n } = (await this.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM auth_events WHERE kind LIKE 'refused-%' AND at > ?", [hour]))!;
+    try {
+      await tell(n);
+    } catch {
+      // The trace has it; the visitor's answer does not change.
+    }
   }
 
   /** The last events, the newest first: a person's, or everybody's and the refusals for the app's owner. None without the trace. */

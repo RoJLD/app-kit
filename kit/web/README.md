@@ -1001,7 +1001,23 @@ then the last `X-Forwarded-For` entry that is not the loopback, the one the prox
 the shared bucket `loopback`. A peer that is not the loopback is counted as it is, its headers ignored; on Workers,
 `CF-Connecting-IP`. A header that is not an address is ignored. Since 0.66.0 an IPv6 address counts with its whole /64
 (`clientBlock`), since one home or phone holds that many addresses; an app that gives its own `key` keeps it. The counts live in the process's memory (at most
-`maxKeys` clients, 10 000), so a restart forgets them; on Workers they are one isolate's, a first line only.
+`maxKeys` clients, 10 000), so a restart forgets them, or in the app's store with `db`.
+
+**On Cloudflare** (0.77.0) `workerEntry` has the same limit, and no longer none: 20 writes a minute and 30 refusals an hour,
+`authLimit` to change it. Cloudflare runs an app in many copies, so the counts are in D1: add `LIMITS_MIGRATION` to the app's
+migrations. Until then each copy counts alone, which stops little, and its log says so. A client is there by a hash of its
+address; the ended windows are erased as new ones come. On Node, `authLimit: { db }` does the same and a restart forgets nothing.
+
+**Telling the owner** (0.77.0): the trace's `alarm` is called when an hour had 20 refusals, from one visitor or from many, or
+when the limit stopped somebody and `onBlocked` noted it. Once, then not again for six hours. With the alerts below:
+
+```ts
+const opening = createOpening({ db, port, name, cookie, lib: webauthn, trace: true,
+  alarm: { tell: (n) => alerts.tell("local", { title: "Essais de connexion inhabituels", body: `${n} refus en une heure.`, url: "/" }) } });
+```
+
+The owner gets it where they asked to be told (`@hub/web-kit/alerts`), and nowhere before they chose a way. `new
+Accounts(db, { trace: true, alarm })` is the same for an app without the opening setting.
 
 ## Sign-in and access (`@hub/web-kit/accounts` and `/access`, ADR-2026-12-25-kit-access-piece)
 

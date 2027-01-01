@@ -2,9 +2,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { clientAddress, clientBlock, isLoopback, peerAddress, rateLimit, type RateLimitOptions } from "../src/server/limit.ts";
+import { LIMITS_MIGRATION } from "../src/server/limit.ts";
 import { buildServer } from "../src/server/node.ts";
+import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 
 /** A connection's peer as @hono/node-server gives it (c.env.incoming.socket). */
 const from = (remoteAddress?: string) => (remoteAddress === undefined ? undefined : { incoming: { socket: { remoteAddress } } });
@@ -199,6 +201,53 @@ describe("rateLimit", () => {
     expect(() => rateLimit({ refusals: { max: 0 } })).toThrow(/positive/);
     expect(() => rateLimit({ max: 0 })).toThrow(/positive/);
     expect(() => rateLimit({ windowMs: 0 })).toThrow(/positive/);
+  });
+});
+
+describe("rateLimit, counted in the store", () => {
+  const store = (sql = LIMITS_MIGRATION) => {
+    const raw = openSqlite(":memory:");
+    raw.exec(sql);
+    return sqliteDb(raw);
+  };
+
+  it("counts together in every copy of the app, says a stop once, and keeps no address", async () => {
+    let t = 1000;
+    const db = store(), said: string[] = [];
+    const copy = () => limited({ max: 3, windowMs: 1000, db, now: () => t, onBlocked: (c) => void said.push(clientAddress(c)) });
+    const [a, b] = [copy(), copy()];
+    const seen = [];
+    for (const app of [a, b, a, b, a]) seen.push((await post(app, "10.0.0.1")).status);
+    expect(seen).toEqual([200, 200, 200, 429, 429]);
+    expect(said).toEqual(["10.0.0.1"]);
+    expect((await post(b, "10.0.0.2")).status).toBe(200);
+    expect(JSON.stringify(await db.all("SELECT * FROM rate_limits"))).not.toContain("10.0.0");
+    // The window ends: from zero, its next stop told again, and the other client's row goes.
+    t = 2000;
+    for (let i = 0; i < 4; i++) await post(a, "10.0.0.1");
+    expect(said).toHaveLength(2);
+    expect(await db.all("SELECT count FROM rate_limits")).toEqual([{ count: 4 }]);
+  });
+
+  it("counts the refusals there too, apart", async () => {
+    const db = store();
+    const copy = () => {
+      const app = new Hono();
+      app.use("*", rateLimit({ refusals: { max: 2 }, db }));
+      app.post("/auth/login", (c) => c.json({}, 401));
+      return app;
+    };
+    expect([(await post(copy(), "10.0.0.1")).status, (await post(copy(), "10.0.0.1")).status]).toEqual([401, 401]);
+    const res = await post(copy(), "10.0.0.1");
+    expect([res.status, res.headers.get("RateLimit-Limit")]).toEqual([429, "2"]);
+  });
+
+  it("still limits, in memory, when the table is missing, and says so once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const app = limited({ max: 1, db: store("") });
+    expect([(await post(app, "10.0.0.1")).status, (await post(app, "10.0.0.1")).status]).toEqual([200, 429]);
+    expect(warn.mock.calls.map(([line]) => /LIMITS_MIGRATION.*rate_limits/.test(String(line)))).toEqual([true]);
+    warn.mockRestore();
   });
 });
 

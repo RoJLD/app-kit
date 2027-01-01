@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CSP } from "../src/server/headers.ts";
+import { LIMITS_MIGRATION, type RateLimitOptions } from "../src/server/limit.ts";
 import { workerEntry } from "../src/server/worker.ts";
 import type { D1Like, SqlDb } from "../src/store/db.ts";
 import { fakeD1, memoryDb } from "../src/testing.ts";
@@ -66,6 +67,28 @@ describe("the Workers entry", () => {
     const fake = { status: 101 } as Response;
     const ws = workerEntry<DemoEnv>({ originVar: "DEMO_ORIGIN", create: () => ({ fetch: () => fake }) });
     expect(await ws.fetch(req("/ws"), env())).toBe(fake);
+  });
+
+  it("limits the sign-in per visitor, every copy counting in D1, and nothing else", async () => {
+    writeFileSync(join(dir, "0002_limits.sql"), LIMITS_MIGRATION);
+    const shared = env();
+    const create = () => {
+      const app = new Hono();
+      app.post("/auth/login", (c) => c.json({ env: Boolean(c.env) }, 401));
+      app.post("/api/note", (c) => c.json({}));
+      return app;
+    };
+    // An isolate each: two entries, one D1.
+    const copies = (authLimit?: RateLimitOptions | false) => [0, 1].map(() => workerEntry<DemoEnv>({ originVar: "DEMO_ORIGIN", create, ...(authLimit === undefined ? {} : { authLimit }) }));
+    const send = async (w: typeof worker, path = "/auth/login", ip = "203.0.113.7") =>
+      (await w.fetch(new Request(`https://demo.example.org${path}`, { method: "POST", headers: { origin: "https://demo.example.org", "cf-connecting-ip": ip } }), shared)).status;
+    const [a, b] = copies() as [typeof worker, typeof worker];
+    const seen = [];
+    for (let i = 0; i < 21; i++) seen.push(await send(i % 2 ? a : b));
+    expect([seen.slice(0, 20).every((s) => s === 401), seen[20]]).toEqual([true, 429]);
+    expect(await send(a, "/auth/login", "203.0.113.8")).toBe(401);
+    expect(await send(a, "/api/note")).toBe(200);
+    expect(await send(copies(false)[0]!)).toBe(401);
   });
 
   it("carries a cron trigger through, and none when the app has none", async () => {
