@@ -57,6 +57,12 @@ describe("who gets in after a copy came back", () => {
     expect(all(copy, "SELECT label FROM invitations ORDER BY 1")).toEqual(["new", "waiting"]);
     asToday(copy, null); // nobody can say which served
     expect(all(copy, "SELECT label FROM invitations")).toEqual([]);
+    // The same under its other name, beside an app's own table of invitations, which is left alone.
+    const both = (name: string, ...codes: string[]) => store(name, "DROP TABLE invitations; CREATE TABLE invitations (id TEXT); INSERT INTO invitations VALUES ('household');",
+      INVITATIONS_MIGRATION.replaceAll(/invitations(?=_user| \()/g, "sign_up_codes"), ...codes.map((c) => invitation(c).replace("invitations", "sign_up_codes")));
+    const own = both("own.db", "served", "waiting");
+    asToday(own, both("own-today.db", "waiting"));
+    expect([all(own, "SELECT label FROM sign_up_codes"), all(own, "SELECT id FROM invitations")]).toEqual([["waiting"], ["household"]]);
   });
 
   it("leaves out who was erased, with no way in where the app still names them", () => {

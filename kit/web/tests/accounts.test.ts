@@ -127,11 +127,11 @@ describe("the care of the sessions", () => {
   const DAY = 86_400_000;
   function house(care: SessionCare | undefined = {}, origin = AT) {
     const raw = openSqlite(":memory:");
-    raw.exec(ACCOUNTS_MIGRATION + SESSION_CARE_MIGRATION);
+    raw.exec(ACCOUNTS_MIGRATION + SESSION_CARE_MIGRATION + INVITATIONS_MIGRATION);
     const db = sqliteDb(raw), clock = { at: Date.UTC(2027, 0, 1) }, told: NewWay[] = [];
     const accounts = new Accounts(db, { now: () => new Date(clock.at), care: care && { tell: (w) => void told.push(w), ...care } });
     let u = 0;
-    const auth = passkeyAuth(accounts, { origin, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}` });
+    const auth = passkeyAuth(accounts, { origin, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}`, invitations: new Invitations(db), firstFree: true });
     const app = new Hono().route("/", auth.routes);
     app.post("/api/export", async (c) => (await auth.unsure(c)) ?? c.json({ all: true }));
     const at = (keys = device(origin)) => browser(app, { origin, keys });
@@ -173,6 +173,7 @@ describe("the care of the sessions", () => {
     // Whoever holds the phone unlocked adds no key of theirs, and takes none off.
     expect((await alice.post("/auth/register/options", {})).status).toBe(403);
     expect((await alice.post("/auth/passkeys/remove", { id: "x" })).status).toBe(403);
+    expect((await alice.post("/auth/invitations", { name: "Eve" })).status).toBe(403); // nor lets a friend in
     expect(await out()).toEqual({ all: true });
     expect((await alice.post("/api/export", {})).status).toBe(200);
     clock.at += 5 * 60_000;
@@ -180,7 +181,7 @@ describe("the care of the sessions", () => {
     expect((await alice.me()).passkeys).toHaveLength(2);
     // Somebody else's passkey proves nothing here.
     const bo = at();
-    await bo.register({ displayName: "Bo" });
+    await bo.register({ displayName: "Bo", invite: (await alice.drawInvitation("Bo")).code });
     clock.at += 5 * 60_000;
     bo.jar.set("__Host-house_session", alice.jar.get("__Host-house_session")!);
     const mixed = createSignIn({ fetch: bo.call as typeof fetch, credentials: { ...bo.keys, get: ((o: { publicKey: Json }) => bo.keys.get({ publicKey: { ...o.publicKey, allowCredentials: [] } } as never)) as never } });
@@ -255,6 +256,31 @@ describe("invitations of one use", () => {
     await expect(bo.drawInvitation("Cy")).rejects.toMatchObject({ status: 403 });
     await expect(browser(app).drawInvitation("Cy")).rejects.toMatchObject({ status: 401 });
     expect(await (await bo.call("/auth/mode")).json()).toEqual({ mode: "passkey", invite: true });
+  });
+
+  it("with `firstFree`, lets the first come with no code, and nobody after", async () => {
+    const raw = openSqlite(":memory:");
+    // An app with an `invitations` table of its own names the kit's otherwise.
+    raw.exec(`CREATE TABLE invitations (id TEXT);${ACCOUNTS_MIGRATION}${INVITATIONS_MIGRATION.replaceAll(/invitations(?=_user| \()/g, "sign_up_codes")}${SIGN_IN_TRACE_MIGRATION}`);
+    const db = sqliteDb(raw), accounts = new Accounts(db, { trace: true, localUser: "local" });
+    // What this computer wrote before the accounts: nobody's.
+    await db.run("INSERT INTO users (id, display_name, created_at) VALUES ('local', 'Moi', '2026-01-01')");
+    let u = 0;
+    const made = (more: object) => new Hono().route("/", passkeyAuth(accounts, { origin: ORIGIN, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}`, invitations: new Invitations(db, { table: "sign_up_codes" }), ...more }).routes);
+    await expect(browser(made({})).register({ displayName: "Alice" })).rejects.toThrow("incorrect");
+    // `invite` set, the first account needs it all the same.
+    await expect(browser(made({ firstFree: true, invite: "first-code" })).register({ displayName: "Alice" })).rejects.toThrow("incorrect");
+    const app = made({ firstFree: true });
+    const [alice, eve] = [browser(app), browser(app)];
+    expect(await alice.mode()).toEqual({ mode: "passkey", invite: false });
+    // Eve asked while nobody was here, and comes second.
+    expect((await eve.post("/auth/register/options", { displayName: "Eve" })).status).toBe(200);
+    await alice.register({ displayName: "Alice" });
+    expect(await alice.mode()).toEqual({ mode: "passkey", invite: true });
+    await expect(eve.register({ displayName: "Eve" })).rejects.toThrow("incorrect");
+    const { code } = await alice.drawInvitation("Bo");
+    await browser(app).register({ displayName: "Bo", invite: code });
+    expect([await accounts.count(), (await alice.invitations()).may]).toEqual([2, true]);
   });
 
   it("gives an account to one of two who use the same code at once", async () => {

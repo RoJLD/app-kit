@@ -224,13 +224,17 @@ export function createSignIn(options = {}) {
     async closeSession(id) {
       return post("sessions/close", { id });
     },
+    /** How one comes in, signed in or not: `{ mode, invite }`, `invite` when a new account needs a code. */
+    async mode() {
+      return get("mode");
+    },
     /** Whether the person may invite, and the invitations under way: `{ may, invitations?: [{ id, label, createdAt, expiresAt }] }`. */
     async invitations() {
       return get("invitations");
     },
     /** An invitation for one person, once, for seven days: `{ code, invitation }`. The code is given here alone. @param {string} name */
     async drawInvitation(name) {
-      return post("invitations", { name });
+      return sure(() => post("invitations", { name }));
     },
     /** Ends one that was not used yet. @param {string} id */
     async withdrawInvitation(id) {

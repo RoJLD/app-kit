@@ -26,6 +26,9 @@ function put(db: DatabaseSync, table: string, row: Row): void {
   db.prepare(`INSERT INTO ${table} (${names.map((n) => `"${n}"`).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(...names.map((n) => row[n]!));
 }
 
+/** Where the invitations to sign up are: the second name is for an app that has invitations of its own. */
+const CODES = ["invitations", "sign_up_codes"];
+
 /**
  * Makes `store`, a copy just laid, let in who gets in today. `today` is the store that was in service, null when there is
  * none to read; `gone`, the accounts erased since as the copies noted it (./copies.ts), is then all that says who left.
@@ -38,7 +41,7 @@ export function asToday(store: string, today: string | null, gone: string[] = []
     told: TOLD.map((table) => rowsIn(db, table)),
     memberships: rowsIn(db, "memberships"),
     links: rowsIn(db, "links"),
-    invitations: rowsIn(db, "invitations"),
+    codes: CODES.map((table) => rowsIn(db, table)),
   }));
   // An app installed a moment ago knows nobody: that is no word on who was taken off.
   const known = now !== null && now.users.length > 0;
@@ -55,7 +58,9 @@ export function asToday(store: string, today: string | null, gone: string[] = []
       // An app installed again has none: its devices ask again, which is better than a lost phone told everything.
       if (now) TOLD.forEach((table, i) => replace(db, table, now.told[i]!));
       // One used or withdrawn since would serve again: today's alone, and none when nothing says which those are.
-      if (has(db, "invitations") && db.prepare("SELECT 1 FROM pragma_table_info('invitations') WHERE name = 'code_hash'").get()) replace(db, "invitations", now?.invitations ?? []);
+      CODES.forEach((table, i) => {
+        if (has(db, table) && db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = 'code_hash'`).get()) replace(db, table, now?.codes[i] ?? []);
+      });
       if (!known && has(db, "users")) for (const id of gone) leave(db, id);
       if (known && has(db, "users")) {
         people(db, now.users);

@@ -35,8 +35,11 @@ const SHOWN = 12;
 export class Invitations {
   readonly #db: SqlDb;
   readonly #now: () => Date;
-  constructor(db: SqlDb, options: { now?: () => Date } = {}) {
+  readonly #table: string;
+  /** `table`: its other name, for an app that has one called `invitations` already (its migration then says so too). */
+  constructor(db: SqlDb, options: { now?: () => Date; table?: "invitations" | "sign_up_codes" } = {}) {
     this.#db = db;
+    this.#table = options.table === "sign_up_codes" ? "sign_up_codes" : "invitations";
     this.#now = options.now ?? (() => new Date());
   }
   #iso(offsetMs = 0): string {
@@ -50,8 +53,8 @@ export class Invitations {
     const hash = await sha256(code);
     const invitation = { id: hash.slice(0, SHOWN), label, createdAt: this.#iso(), expiresAt: this.#iso(days * 86_400_000) };
     await this.#db.batch([
-      { sql: "DELETE FROM invitations WHERE expires_at <= ?", params: [this.#iso()] },
-      { sql: "INSERT INTO invitations (code_hash, label, made_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)", params: [hash, label, by, invitation.createdAt, invitation.expiresAt] },
+      { sql: `DELETE FROM ${this.#table} WHERE expires_at <= ?`, params: [this.#iso()] },
+      { sql: `INSERT INTO ${this.#table} (code_hash, label, made_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`, params: [hash, label, by, invitation.createdAt, invitation.expiresAt] },
     ]);
     return { code, invitation };
   }
@@ -59,14 +62,14 @@ export class Invitations {
   /** Those that still open something, the newest first. */
   async list(): Promise<Invitation[]> {
     const rows = await this.#db.all<{ id: string; label: string; created_at: string; expires_at: string }>(
-      `SELECT substr(code_hash, 1, ${SHOWN}) AS id, label, created_at, expires_at FROM invitations WHERE expires_at > ? ORDER BY created_at DESC, rowid DESC`,
+      `SELECT substr(code_hash, 1, ${SHOWN}) AS id, label, created_at, expires_at FROM ${this.#table} WHERE expires_at > ? ORDER BY created_at DESC, rowid DESC`,
       [this.#iso()],
     );
     return rows.map((r) => ({ id: r.id, label: r.label, createdAt: r.created_at, expiresAt: r.expires_at }));
   }
 
   async withdraw(id: string): Promise<boolean> {
-    return (await this.#db.run(`DELETE FROM invitations WHERE substr(code_hash, 1, ${SHOWN}) = ?`, [id])).changes > 0;
+    return (await this.#db.run(`DELETE FROM ${this.#table} WHERE substr(code_hash, 1, ${SHOWN}) = ?`, [id])).changes > 0;
   }
 
   /**
@@ -75,11 +78,11 @@ export class Invitations {
    */
   async hold(code: unknown, userId: string): Promise<boolean> {
     if (typeof code !== "string" || !code) return false;
-    return (await this.#db.run("UPDATE invitations SET for_user = ? WHERE code_hash = ? AND expires_at > ?", [userId, await sha256(code), this.#iso()])).changes === 1;
+    return (await this.#db.run(`UPDATE ${this.#table} SET for_user = ? WHERE code_hash = ? AND expires_at > ?`, [userId, await sha256(code), this.#iso()])).changes === 1;
   }
 
   /** Uses it up as the account is made; false when it was used, withdrawn or ended meanwhile. The delete decides. */
   async use(userId: string): Promise<boolean> {
-    return (await this.#db.run("DELETE FROM invitations WHERE for_user = ? AND expires_at > ?", [userId, this.#iso()])).changes === 1;
+    return (await this.#db.run(`DELETE FROM ${this.#table} WHERE for_user = ? AND expires_at > ?`, [userId, this.#iso()])).changes === 1;
   }
 }

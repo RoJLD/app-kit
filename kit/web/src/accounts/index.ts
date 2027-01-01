@@ -220,6 +220,11 @@ export interface AccountsOptions {
   trace?: boolean | { days: number };
   /** Tells the app's owner of an unusual number of refusals, whoever they come from. Needs the trace, which counts them. */
   alarm?: SignInAlarm;
+  /**
+   * The id under which the app wrote before it had accounts (« local »): this computer's own row, not somebody's account. It is
+   * neither counted nor taken for the first. Leave it out where that row is the owner's account (the opening setting's).
+   */
+  localUser?: string;
   /** Ends the sessions nobody uses, asks the passkey again before a serious act, tells of a new device (SESSION_CARE_MIGRATION): off by default. */
   care?: SessionCare;
 }
@@ -255,6 +260,7 @@ export class Accounts {
   private readonly trace: boolean;
   private readonly traceDays: number;
   private readonly alarm: SignInAlarm | undefined;
+  private readonly localUser: string;
   readonly care: SessionCare | undefined;
 
   constructor(db: SqlDb, options: AccountsOptions = {}) {
@@ -265,6 +271,7 @@ export class Accounts {
     this.traceDays = typeof options.trace === "object" ? options.trace.days : TRACE_DAYS;
     if (!(Number.isInteger(this.traceDays) && this.traceDays >= 1 && this.traceDays <= 365)) throw new Error("Accounts: the trace is kept 1 to 365 days");
     this.alarm = options.alarm;
+    this.localUser = options.localUser ?? "";
     this.care = options.care;
     if (this.care && !((this.care.idleDays ?? IDLE_DAYS) > 0 && (this.care.freshMinutes ?? FRESH_MINUTES) > 0)) throw new Error("Accounts: care's idleDays and freshMinutes are above 0");
     if (this.alarm && !this.trace) throw new Error("Accounts: the alarm counts what the trace keeps: trace: true");
@@ -281,12 +288,12 @@ export class Accounts {
 
   /** The account made first, its host's own in an app that one person starts; null when there is none. */
   async firstUser(): Promise<string | null> {
-    return (await this.db.first<{ id: string }>("SELECT id FROM users ORDER BY created_at, rowid LIMIT 1"))?.id ?? null;
+    return (await this.db.first<{ id: string }>("SELECT id FROM users WHERE id <> ? ORDER BY created_at, rowid LIMIT 1", [this.localUser]))?.id ?? null;
   }
 
   /** How many accounts the host has. */
   async count(): Promise<number> {
-    return (await this.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM users"))!.n;
+    return (await this.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE id <> ?", [this.localUser]))!.n;
   }
 
   /** Keeps a challenge for five minutes; answers its id, for the cookie. */
@@ -590,6 +597,11 @@ export interface PasskeyConfig {
   kept?: KeptSaid;
   /** Each new account needs an invitation of its own, which serves once and ends by itself (./invitations.ts). */
   invitations?: Invitations;
+  /**
+   * With `invitations` and no `invite`: the first account is whoever comes first, with no code. For a server its owner alone
+   * reaches until then; on a public address, set `invite`.
+   */
+  firstFree?: boolean;
   /** Who may invite: the account made first by default. */
   mayInvite?: (userId: string) => boolean | Promise<boolean>;
   /** Called once a new account exists, its first passkey checked. */
@@ -716,13 +728,16 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   // Their hashes are compared, so the time taken says nothing of the code.
   const sharedCode = async (given: unknown) => (await sha256(typeof given === "string" ? given : "")) === (await sha256(cfg.invite!));
   const { invitations } = cfg;
+  /** Nobody is here yet, and the first to come needs no code. */
+  const freeNow = async () => Boolean(cfg.firstFree) && !cfg.invite && (await accounts.count()) === 0;
   const admits: PasskeyAuth["admits"] = async (given, userId = "") => {
     if (!invitations) return !cfg.invite || sharedCode(given);
+    if (await freeNow()) return true;
     if (cfg.invite && (await sharedCode(given))) return (await accounts.count()) === 0;
     return invitations.hold(given, userId);
   };
-  // With no account yet, the shared code alone let them come this far.
-  const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0);
+  // With no account yet, the shared code alone, or `firstFree`, let them come this far.
+  const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0) || (await freeNow());
   const mayInvite = async (userId: string) => (cfg.mayInvite ? cfg.mayInvite(userId) : (await accounts.firstUser()) === userId);
   const enter: PasskeyAuth["enter"] = async (c, userId, { isNew = false } = {}) => {
     if (isNew) await cfg.onNewUser?.(userId);
@@ -948,6 +963,8 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
       if (typeof who !== "string") return who;
       const label = shortText((await jsonBody(c))?.name);
       if (!label) return c.json({ error: say.name, field: "name" }, 400);
+      const no = await unsure(c);
+      if (no) return no;
       return c.json(await invitations.draw(label, { by: who }), 201);
     });
     routes.post("/auth/invitations/withdraw", async (c) => {
@@ -975,7 +992,7 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return c.json({ mode: "passkey", user: await userOut(userId), passkeys });
   });
 
-  routes.get("/auth/mode", (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || invitations) }));
+  routes.get("/auth/mode", async (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || (invitations && !(await freeNow()))) }));
 
   return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, takesIn, unsure, enter };
 }

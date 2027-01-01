@@ -4,7 +4,7 @@
 import { Window } from "happy-dom";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCOUNTS_MIGRATION, Accounts, passkeyAuth, SIGN_IN_TRACE_MIGRATION, type WebAuthnLib } from "../src/accounts/index.ts";
+import { ACCOUNTS_MIGRATION, Accounts, INVITATIONS_MIGRATION, Invitations, passkeyAuth, SIGN_IN_TRACE_MIGRATION, type WebAuthnLib } from "../src/accounts/index.ts";
 import { ACCOUNT_TEXT, mountAccount, SAYS_PASSKEY } from "../src/client/account.js";
 import { fill } from "../src/client/panel.js";
 import { createSignIn } from "../src/client/passkey.js";
@@ -72,6 +72,45 @@ describe("what the app keeps", () => {
     await mountAccount("#here", { signIn: { ...signIn, kept: async () => { throw new Error("404"); } } });
     expect(host.textContent).not.toContain(ACCOUNT_TEXT.kept);
     expect(host.hidden).toBe(false);
+  });
+});
+
+describe("inviting someone", () => {
+  /** The same panel, on a server that takes invitations. */
+  async function open() {
+    const file = openSqlite(":memory:");
+    file.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + INVITATIONS_MIGRATION);
+    accounts = new Accounts(sqliteDb(file), { trace: true });
+    const invitations = new Invitations(sqliteDb(file));
+    app = new Hono().route("/", passkeyAuth(accounts, { origin: ORIGIN, name: "Garden", cookie: "garden", lib: {} as WebAuthnLib, invitations, firstFree: true }).routes);
+    for (const [userId, name] of [["u1", "Alice"], ["u2", "Bo"]] as const) await accounts.addPasskey({ id: `${userId}-key-long`, userId, publicKey: "AQID", counter: 0, transports: [], deviceLabel: "PC Windows" }, name);
+    jar = `garden_session=${await accounts.openSession("u1")}`;
+    return invitations;
+  }
+
+  it("draws a code shown once, and takes it back", async () => {
+    const invitations = await open();
+    await mountAccount(host, { signIn });
+    const field = host.querySelector<HTMLInputElement>("input[name=guest]")!;
+    field.value = "Cy";
+    field.dispatchEvent(new (document.defaultView as unknown as { Event: typeof Event }).Event("input"));
+    host.querySelector("form")!.dispatchEvent(new (document.defaultView as unknown as { Event: typeof Event }).Event("submit", { cancelable: true }));
+    await settle();
+    const code = host.querySelector("code")!.textContent!;
+    expect((await invitations.list()).map((i) => i.label)).toEqual(["Cy"]);
+    expect(await invitations.hold(code, "u3")).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("input[name=guest]")!.value).toBe("");
+    await click("Annuler l'invitation : Cy");
+    expect([await invitations.list(), host.querySelector("code")]).toEqual([[], null]);
+  });
+
+  it("is offered to nobody else, nor by an app without invitations", async () => {
+    await mountAccount(host, { signIn });
+    expect(host.querySelector("form")).toBeNull();
+    await open();
+    jar = `garden_session=${await accounts.openSession("u2")}`;
+    await mountAccount(host, { signIn });
+    expect([host.hidden, host.querySelector("form")]).toEqual([false, null]);
   });
 });
 
