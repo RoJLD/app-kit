@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts, ACCOUNTS_MIGRATION, passkeyAuth, randomToken, sha256, type PasskeyConfig } from "../src/accounts/index.ts";
 import { b64urlToBuf, bufToB64url, createSignIn, deviceLabel, inAppBrowser, passkeyAdvice, PASSKEY_TEXTS, PASSKEY_TEXTS_TU, passkeysAvailable, saysPasskey } from "../src/client/passkey.js";
-import { Invitations, INVITATIONS_MIGRATION, SESSION_CARE_MIGRATION, type NewWay, type SessionCare, SIGN_IN_TRACE_MIGRATION, TRACE_REFUSALS } from "../src/accounts/index.ts";
+import { Invitations, INVITATIONS_MIGRATION, SESSION_CARE_MIGRATION, tidyHourly, type NewWay, type SessionCare, SIGN_IN_TRACE_MIGRATION, TRACE_REFUSALS } from "../src/accounts/index.ts";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 import { device, type Device } from "./passkey-device.ts";
 
@@ -62,6 +62,64 @@ it("keeps the trace as long as the app says", async () => {
   await accounts.note("refused-invite");
   expect(await db.all("SELECT 1 FROM auth_events")).toHaveLength(1);
   for (const days of [0, 1.5, 400]) expect(() => new Accounts(db, { trace: { days } })).toThrow("1 to 365");
+});
+
+describe("what is past its time", () => {
+  const DAY = 86_400_000;
+  async function quiet() {
+    const raw = openSqlite(":memory:");
+    raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + SESSION_CARE_MIGRATION);
+    const db = sqliteDb(raw), clock = { at: Date.UTC(2027, 0, 1) };
+    const accounts = new Accounts(db, { now: () => new Date(clock.at), trace: { days: 7 }, care: {} });
+    await accounts.addPasskey({ id: "k", userId: "ann", publicKey: "AQID", counter: 0, transports: [], deviceLabel: null }, "Ann");
+    const token = await accounts.openSession("ann");
+    await accounts.sessionUser(token); // seen once
+    await accounts.note("sign-in", { userId: "ann" });
+    const left = async () => [await db.all("SELECT 1 FROM auth_events"), await db.all("SELECT 1 FROM auth_sessions"), await db.all("SELECT 1 FROM auth_session_care")].map((r) => r.length);
+    return { accounts, clock, left };
+  }
+
+  it("is erased with nobody there, and not before", async () => {
+    vi.useFakeTimers();
+    try {
+      const { accounts, clock, left } = await quiet();
+      const stop = tidyHourly(accounts);
+      clock.at += 6 * DAY;
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(await left()).toEqual([1, 1, 1]);
+      clock.at += 2 * DAY;
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(await left()).toEqual([0, 1, 1]);
+      clock.at += 7 * DAY; // unused for two weeks
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(await left()).toEqual([0, 0, 0]);
+      stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("goes with the next call to the sign-in, where there is no clock", async () => {
+    const { accounts, clock, left } = await quiet();
+    const { routes } = passkeyAuth(accounts, { origin: ORIGIN, name: "House", cookie: "house", lib: webauthn });
+    clock.at += 8 * DAY;
+    expect((await routes.request("/auth/mode")).status).toBe(200);
+    expect((await left())[0]).toBe(0);
+  });
+
+  it("says once that it could not, and goes on", async () => {
+    vi.useFakeTimers();
+    const said: string[] = [];
+    try {
+      const stop = tidyHourly(new Accounts(sqliteDb(openSqlite(":memory:"))), (l) => said.push(l)); // no table
+      await vi.advanceTimersByTimeAsync(3 * 3_600_000);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(said).toHaveLength(1);
+  });
 });
 
 describe("the care of the sessions", () => {

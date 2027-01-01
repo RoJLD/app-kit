@@ -18,7 +18,7 @@
 //
 // A person comes by an invitation of the owner, never by themselves. Node or Workers: no Node import.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { Accounts, jsonBody, passkeyAuth, type AccountsOptions, type KeptSaid, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
+import { Accounts, jsonBody, passkeyAuth, tidyHourly, type AccountsOptions, type KeptSaid, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
 import { forwardedClient } from "../server/limit.ts";
 import type { SqlDb } from "../store/db.ts";
 import { LEVELS, OpeningRefused, openingStore, privateAddress, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
@@ -95,6 +95,7 @@ export function createOpening(options: OpeningOptions): Opening {
   const say: OpeningTexts = { ...OPENING_TEXTS, ...options.texts };
   const store = openingStore(db, options);
   const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm, care: options.care });
+  tidyHourly(accounts);
   // This computer's own names (../server/node.ts says why each app may have one); no Node import here.
   const mine = (host: string) => host.endsWith(`:${port}`) && /^(127\.0\.0\.1|localhost|[a-z0-9][a-z0-9-]{0,62}\.localhost):\d+$/.test(host);
   const hostOf = (request: Request) => request.headers.get("host") ?? new URL(request.url).host;
