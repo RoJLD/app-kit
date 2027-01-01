@@ -166,7 +166,37 @@ describe("rateLimit", () => {
     expect((await post(app, "10.0.0.3")).status).toBe(200);
   });
 
+  it("stops who is refused again and again for the longer window, and nobody else", async () => {
+    let t = 0;
+    const app = new Hono();
+    app.use("/auth/*", rateLimit({ max: 2, windowMs: 1000, refusals: { max: 3, windowMs: 60_000 }, now: () => t }));
+    app.post("/auth/login", (c) => c.json({}, c.req.header("x-good") ? 200 : 401));
+    const good = { "x-good": "1" };
+    // Slow enough for the first limit: one a window. What is let in is no refusal.
+    for (let i = 0; i < 3; i++, t += 1000) {
+      expect((await post(app, "10.0.0.1", good)).status).toBe(200);
+      expect((await post(app, "10.0.0.1")).status).toBe(401);
+    }
+    const blocked = await post(app, "10.0.0.1", good);
+    expect([blocked.status, blocked.headers.get("Retry-After"), blocked.headers.get("RateLimit-Limit")]).toEqual([429, "57", "3"]);
+    expect((await post(app, "10.0.0.2", good)).status).toBe(200);
+    t = 60_000;
+    expect((await post(app, "10.0.0.1", good)).status).toBe(200);
+  });
+
+  it("says once a window that a client is stopped, and answers 429 even when that fails", async () => {
+    let t = 0;
+    const said: string[] = [];
+    const app = limited({ max: 1, windowMs: 1000, now: () => t, onBlocked: (c) => { said.push(clientAddress(c)); throw new Error("no store"); } });
+    for (let i = 0; i < 4; i++) expect((await post(app, "10.0.0.1")).status).toBe(i ? 429 : 200);
+    expect(said).toEqual(["10.0.0.1"]);
+    t = 1000;
+    for (let i = 0; i < 3; i++) await post(app, "10.0.0.1");
+    expect(said).toEqual(["10.0.0.1", "10.0.0.1"]);
+  });
+
   it("refuses a window or a max that is not positive", () => {
+    expect(() => rateLimit({ refusals: { max: 0 } })).toThrow(/positive/);
     expect(() => rateLimit({ max: 0 })).toThrow(/positive/);
     expect(() => rateLimit({ windowMs: 0 })).toThrow(/positive/);
   });
@@ -180,6 +210,7 @@ describe("buildServer's /auth/* limit", () => {
     writeFileSync(join(web, "index.html"), "<!doctype html><title>Demo</title>");
     const routes = new Hono();
     routes.post("/auth/login", (c) => c.json({ ok: true }));
+    routes.post("/auth/wrong", (c) => c.json({}, 403));
     routes.post("/api/note", (c) => c.json({ ok: true }));
     return buildServer({ routes, port: PORT, webRoot: web, ...(authLimit === undefined ? {} : { authLimit }) });
   }
@@ -193,6 +224,18 @@ describe("buildServer's /auth/* limit", () => {
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     // Only the sign-in routes.
     for (let i = 0; i < 25; i++) expect((await send(app, "/api/note")).status).toBe(200);
+  });
+
+  it("stops 30 refusals an hour, kept when the app changes the rest, and off when it says so", async () => {
+    let t = 0;
+    const tries = async (app: Hono) => {
+      const seen: number[] = [];
+      for (let i = 0; i < 31; i++, t += 60_000) seen.push((await send(app, "/auth/wrong")).status);
+      return seen;
+    };
+    const seen = await tries(server({ now: () => t }));
+    expect([seen.slice(0, 30).every((s) => s === 403), seen[30]]).toEqual([true, 429]);
+    expect((await tries(server({ now: () => t, refusals: false })))[30]).toBe(403);
   });
 
   it("takes options, or false for none", async () => {

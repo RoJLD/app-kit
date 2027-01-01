@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAccess, ACCESS_MIGRATION } from "../src/access/index.ts";
 import { COMMON_ACCOUNT_MIGRATION, commonAccount, type CommonProvider } from "../src/accounts/common.ts";
-import { Accounts, ACCOUNTS_MIGRATION, passkeyAuth, type PasskeyConfig } from "../src/accounts/index.ts";
+import { Accounts, ACCOUNTS_MIGRATION, SIGN_IN_TRACE_MIGRATION, passkeyAuth, type PasskeyConfig } from "../src/accounts/index.ts";
 import { COMMON_OUTCOME_TEXTS, createCommonAccount } from "../src/client/common-account.js";
 import { createSignIn } from "../src/client/passkey.js";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
@@ -48,11 +48,11 @@ function provider(issuer = ISSUER, clock: { at: number }) {
 function host(cfg: Partial<PasskeyConfig> = {}) {
   const raw = openSqlite(":memory:");
   raw.exec("PRAGMA foreign_keys = ON");
-  raw.exec(ACCOUNTS_MIGRATION + COMMON_ACCOUNT_MIGRATION + ACCESS_MIGRATION);
+  raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + COMMON_ACCOUNT_MIGRATION + ACCESS_MIGRATION);
   const db = sqliteDb(raw);
   const clock = { at: Date.now() };
   const now = () => new Date(clock.at);
-  const accounts = new Accounts(db, { now });
+  const accounts = new Accounts(db, { now, trace: true });
   let u = 0;
   const signIn = passkeyAuth(accounts, { origin: ORIGIN, name: "Troupe", cookie: "troupe", lib: webauthn, newUserId: () => `user-${++u}`, ...cfg });
   const idp = provider(ISSUER, clock);
@@ -164,6 +164,7 @@ describe("a common account, one more way into an account of the app", () => {
     const a = browser(h);
     await expect(a.common.start("sign-up")).rejects.toMatchObject({ status: 403 });
     await expect(a.common.start("sign-up", { invite: "no" })).rejects.toMatchObject({ status: 403 });
+    expect((await h.accounts.events()).map((e) => e.kind)).toEqual(["refused-invite", "refused-invite"]);
     expect(await a.trip("sign-up", ALICE, { invite: "sesame" })).toBe("signed-up");
     await a.signIn.register();
   });
