@@ -95,13 +95,14 @@ export function createOpening(options: OpeningOptions): Opening {
   const say: OpeningTexts = { ...OPENING_TEXTS, ...options.texts };
   const store = openingStore(db, options);
   const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm, care: options.care });
-  const mine = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  // This computer's own names (../server/node.ts says why each app may have one); no Node import here.
+  const mine = (host: string) => host.endsWith(`:${port}`) && /^(127\.0\.0\.1|localhost|[a-z0-9][a-z0-9-]{0,62}\.localhost):\d+$/.test(host);
   const hostOf = (request: Request) => request.headers.get("host") ?? new URL(request.url).host;
 
   /** Where a request came in: this computer, the app's address, or nowhere it answers. */
   const doorOf = (request: Request, state: OpeningState): string | null => {
     const host = hostOf(request);
-    if (mine.has(host)) return CARRIED.some((h) => request.headers.has(h)) ? null : `http://${host}`;
+    if (mine(host)) return CARRIED.some((h) => request.headers.has(h)) ? null : `http://${host}`;
     if (state.level === "me" || !state.origin || new URL(state.origin).host !== host) return null;
     // The app cannot see what carries its address, a private network or the whole internet; it sees who comes by it.
     if (store.atMost !== "internet" && !privateAddress(forwardedClient(request.headers.get("x-forwarded-for")) ?? "")) return null;
