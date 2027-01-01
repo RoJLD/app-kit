@@ -261,7 +261,9 @@ describe("invitations of one use", () => {
   it("with `firstFree`, lets the first come with no code, and nobody after", async () => {
     const raw = openSqlite(":memory:");
     raw.exec(ACCOUNTS_MIGRATION + INVITATIONS_MIGRATION + SIGN_IN_TRACE_MIGRATION);
-    const db = sqliteDb(raw), accounts = new Accounts(db, { trace: true });
+    const db = sqliteDb(raw), accounts = new Accounts(db, { trace: true, localUser: "local" });
+    // What this computer wrote before the accounts: nobody's.
+    await db.run("INSERT INTO users (id, display_name, created_at) VALUES ('local', 'Moi', '2026-01-01')");
     let u = 0;
     const made = (more: object) => new Hono().route("/", passkeyAuth(accounts, { origin: ORIGIN, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}`, invitations: new Invitations(db), ...more }).routes);
     await expect(browser(made({})).register({ displayName: "Alice" })).rejects.toThrow("incorrect");
@@ -277,7 +279,7 @@ describe("invitations of one use", () => {
     await expect(eve.register({ displayName: "Eve" })).rejects.toThrow("incorrect");
     const { code } = await alice.drawInvitation("Bo");
     await browser(app).register({ displayName: "Bo", invite: code });
-    expect(await accounts.count()).toBe(2);
+    expect([await accounts.count(), (await alice.invitations()).may]).toEqual([2, true]);
   });
 
   it("gives an account to one of two who use the same code at once", async () => {

@@ -220,6 +220,11 @@ export interface AccountsOptions {
   trace?: boolean | { days: number };
   /** Tells the app's owner of an unusual number of refusals, whoever they come from. Needs the trace, which counts them. */
   alarm?: SignInAlarm;
+  /**
+   * The id under which the app wrote before it had accounts (« local »): this computer's own row, not somebody's account. It is
+   * neither counted nor taken for the first. Leave it out where that row is the owner's account (the opening setting's).
+   */
+  localUser?: string;
   /** Ends the sessions nobody uses, asks the passkey again before a serious act, tells of a new device (SESSION_CARE_MIGRATION): off by default. */
   care?: SessionCare;
 }
@@ -255,6 +260,7 @@ export class Accounts {
   private readonly trace: boolean;
   private readonly traceDays: number;
   private readonly alarm: SignInAlarm | undefined;
+  private readonly localUser: string;
   readonly care: SessionCare | undefined;
 
   constructor(db: SqlDb, options: AccountsOptions = {}) {
@@ -265,6 +271,7 @@ export class Accounts {
     this.traceDays = typeof options.trace === "object" ? options.trace.days : TRACE_DAYS;
     if (!(Number.isInteger(this.traceDays) && this.traceDays >= 1 && this.traceDays <= 365)) throw new Error("Accounts: the trace is kept 1 to 365 days");
     this.alarm = options.alarm;
+    this.localUser = options.localUser ?? "";
     this.care = options.care;
     if (this.care && !((this.care.idleDays ?? IDLE_DAYS) > 0 && (this.care.freshMinutes ?? FRESH_MINUTES) > 0)) throw new Error("Accounts: care's idleDays and freshMinutes are above 0");
     if (this.alarm && !this.trace) throw new Error("Accounts: the alarm counts what the trace keeps: trace: true");
@@ -281,12 +288,12 @@ export class Accounts {
 
   /** The account made first, its host's own in an app that one person starts; null when there is none. */
   async firstUser(): Promise<string | null> {
-    return (await this.db.first<{ id: string }>("SELECT id FROM users ORDER BY created_at, rowid LIMIT 1"))?.id ?? null;
+    return (await this.db.first<{ id: string }>("SELECT id FROM users WHERE id <> ? ORDER BY created_at, rowid LIMIT 1", [this.localUser]))?.id ?? null;
   }
 
   /** How many accounts the host has. */
   async count(): Promise<number> {
-    return (await this.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM users"))!.n;
+    return (await this.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE id <> ?", [this.localUser]))!.n;
   }
 
   /** Keeps a challenge for five minutes; answers its id, for the cookie. */
