@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { ACCOUNTS_MIGRATION, SIGN_IN_TRACE_MIGRATION } from "../src/accounts/index.ts";
+import { ACCOUNTS_MIGRATION, SESSION_CARE_MIGRATION, SIGN_IN_TRACE_MIGRATION } from "../src/accounts/index.ts";
 import { createOpeningClient } from "../src/client/opening.js";
 import { createSignIn } from "../src/client/passkey.js";
 import { createOpening, OPENING_MIGRATION, OPENING_TEXTS, openingStore, publicOrigin, type OpeningOptions } from "../src/opening/index.ts";
@@ -24,7 +24,7 @@ afterAll(() => rmSync(web, { recursive: true, force: true }));
 
 function garden(more: Partial<OpeningOptions> = {}, limited = false) {
   const raw = openSqlite(":memory:");
-  raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + OPENING_MIGRATION + "CREATE TABLE notes (user_id TEXT NOT NULL, text TEXT NOT NULL);");
+  raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + SESSION_CARE_MIGRATION + OPENING_MIGRATION + "CREATE TABLE notes (user_id TEXT NOT NULL, text TEXT NOT NULL);");
   const db = sqliteDb(raw);
   const clock = { at: Date.now() };
   const opening = createOpening({ db, port: PORT, name: "Garden", cookie: "garden", lib: webauthn, now: () => new Date(clock.at), ...more });
@@ -284,6 +284,42 @@ it("notes once that somebody was stopped after too many tries, as its guide says
   const kinds = (await g.opening.accounts.events()).map((e) => e.kind);
   expect(kinds.filter((k) => k === "refused-too-many")).toHaveLength(1);
   expect(kinds[0]).toBe("refused-too-many");
+});
+
+it("asks its owner their passkey again before changing who gets in, and never on this computer", async () => {
+  const care = {};
+  const { alice, g } = await opened({ care });
+  await expect(alice.signIn.sure(() => alice.opening.invite("Bo"))).resolves.toMatchObject({ id: expect.any(String) });
+  g.clock.at += 10 * 60_000;
+  await expect(alice.opening.invite("Cy")).rejects.toMatchObject({ status: 403, code: "recheck" });
+  await expect(alice.signIn.sure(() => alice.opening.invite("Cy"))).resolves.toMatchObject({ id: expect.any(String) });
+  // The computer's holder came in by its key: their passkey belongs to the other address.
+  const here = browser(g, HERE);
+  await here.follow(`${HERE}/#key=${await g.opening.store.ownerKey()}`);
+  g.clock.at += 10 * 60_000;
+  await here.opening.set("me");
+});
+
+describe("an app that is never opened to the internet", () => {
+  it("refuses the level, and reads a store that has it as closed", async () => {
+    const g = garden({ atMost: "private" });
+    const here = browser(g, HERE);
+    const set = (level: string) => here.call("/api/opening", { method: "POST", body: JSON.stringify({ level, origin: OUT, name: "Alice" }) });
+    const no = await set("internet");
+    expect([no.status, await no.json()]).toMatchObject([403, { code: "too-far" }]);
+    expect((await set("private")).status).toBe(200);
+    expect(await (await here.call("/api/opening")).json()).toMatchObject({ level: "private", atMost: "private" });
+    await g.db.run("UPDATE opening SET level = 'internet'");
+    expect(await g.opening.store.read()).toMatchObject({ level: "me" });
+  });
+
+  it("answers the private network's devices, and nobody else by the same address", async () => {
+    const g = garden({ atMost: "private" });
+    await g.opening.store.open("private", OUT, "Alice");
+    const from = async (forwarded?: string) => (await g.server.fetch(new Request(`${HERE}/auth/mode`, { headers: { host: new URL(OUT).host, ...(forwarded === undefined ? {} : { "x-forwarded-for": forwarded }) } }))).status;
+    for (const a of ["100.64.0.7", "192.168.1.20", "10.0.0.3", "172.20.1.1", "fd7a:115c:a1e0::5", "::ffff:100.100.1.1", "203.0.113.7, 100.64.0.7"]) expect([a, await from(a)]).toEqual([a, 200]);
+    for (const a of ["203.0.113.7", "100.64.0.7, 203.0.113.7", "100.128.0.1", "172.32.0.1", "2001:db8::1", "fd.example.org", "127.0.0.1", undefined]) expect([a, await from(a)]).toEqual([a, 403]);
+  });
 });
 
 describe("two apps at one name, each on its port", () => {

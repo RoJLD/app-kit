@@ -87,14 +87,19 @@ function named(value: string | undefined): string | undefined {
   return v && ADDRESS.test(v) ? v : undefined;
 }
 
+/** The client a local proxy names: the last X-Forwarded-For entry that is not this machine, or none. */
+export function forwardedClient(header: string | null | undefined): string | undefined {
+  const forwarded = header?.split(",").map(named) ?? [];
+  while (isLoopback(forwarded.at(-1))) forwarded.pop();
+  return forwarded.at(-1);
+}
+
 /** The client a request counts against, loopback-aware (see the top of this file). */
 export function clientAddress(c: Context): string {
   const peer = peerAddress(c);
   if (peer !== undefined && !isLoopback(peer)) return peer;
   if (peer === undefined) return named(c.req.header("cf-connecting-ip")) ?? "unknown";
-  const forwarded = c.req.header("x-forwarded-for")?.split(",").map(named) ?? [];
-  while (isLoopback(forwarded.at(-1))) forwarded.pop();
-  return forwarded.at(-1) ?? "loopback";
+  return forwardedClient(c.req.header("x-forwarded-for")) ?? "loopback";
 }
 
 /** What an address counts with: itself in IPv4 (mapped in IPv6 or not), its /64 in IPv6; anything else as it is. */

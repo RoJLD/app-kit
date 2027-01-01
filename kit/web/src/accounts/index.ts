@@ -17,6 +17,10 @@
 //   POST /auth/sessions/close   {id}                     one of them ended, by its id in that list
 //   GET  /auth/events                                    the account's last events, when the app keeps the trace
 //   POST /auth/logout/others                            every other session of the account ended: {ended}
+//   POST /auth/recheck/options, /verify {response}       with `care`: the signed-in person checked again by their passkey
+//   GET  /auth/invitations                              with `invitations`: {may, invitations?}, who may invite sees them
+//   POST /auth/invitations         {name}                a code for one person, once, seven days: {code, invitation}
+//   POST /auth/invitations/withdraw {id}
 //   GET  /auth/me                                        {mode, user, passkeys}; 401 signed out
 //   GET  /auth/mode                                      {mode, invite}: whether a new account needs a code
 //
@@ -27,9 +31,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 // @ts-ignore: an app's type check reads no .js of its packages; the kit's own (tsconfig.json) does.
 import { deviceLabel as deviceOf } from "../client/passkey.js";
 import type { SqlDb } from "../store/db.ts";
+import type { Invitations } from "./invitations.ts";
 import { randomToken, sha256, toB64url } from "./random.ts";
 
 export { randomToken, sha256 } from "./random.ts";
+export * from "./invitations.ts";
 
 /** The accounts' tables: the app's migration. Radar's sessions are in `sessions` (AccountsOptions.sessions). */
 export const ACCOUNTS_MIGRATION = `-- Accounts (@hub/web-kit/accounts): the people who sign in with a passkey. A session's token is never stored, only its
@@ -87,6 +93,45 @@ CREATE TABLE IF NOT EXISTS auth_events (
 );
 CREATE INDEX IF NOT EXISTS auth_events_user ON auth_events (user_id, id);
 `;
+
+/** What `care` keeps of the sessions: the app's migration, after ACCOUNTS_MIGRATION. */
+export const SESSION_CARE_MIGRATION = `-- The care of the sessions (@hub/web-kit/accounts, care): when each was last used and its person last checked by their
+-- passkey, and the devices an account came from, by the hash of a cookie, so that a new one is told.
+CREATE TABLE IF NOT EXISTS auth_session_care (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  seen_at TEXT NOT NULL,
+  checked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS auth_devices (
+  user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  device_hash TEXT NOT NULL,
+  since TEXT NOT NULL,
+  PRIMARY KEY (user_id, device_hash)
+);
+`;
+
+/** What `care` asks by default: a session unused that long ends; a check by passkey is good that long. */
+export const IDLE_DAYS = 14;
+export const FRESH_MINUTES = 5;
+
+/** What is told of a new way into an account. */
+export interface NewWay {
+  userId: string;
+  kind: "sign-in" | "passkey-added";
+  /** The family of the device (« Android »), or null. */
+  device: string | null;
+}
+
+export interface SessionCare {
+  /** The days without use after which a session ends: IDLE_DAYS by default. */
+  idleDays?: number;
+  /** How long a check by passkey is good before a serious act: FRESH_MINUTES by default. */
+  freshMinutes?: number;
+  /** Told when an account is entered from a device it never came from, or gets one more passkey. The app sends it to that person. */
+  tell?: (way: NewWay) => unknown;
+}
 
 /** How long an event is kept, and how many refusals at most. */
 export const TRACE_DAYS = 90;
@@ -174,6 +219,8 @@ export interface AccountsOptions {
   trace?: boolean;
   /** Tells the app's owner of an unusual number of refusals, whoever they come from. Needs the trace, which counts them. */
   alarm?: SignInAlarm;
+  /** Ends the sessions nobody uses, asks the passkey again before a serious act, tells of a new device (SESSION_CARE_MIGRATION): off by default. */
+  care?: SessionCare;
 }
 
 export interface SignInAlarm {
@@ -198,6 +245,7 @@ export class Accounts {
   private readonly sessions: string;
   private readonly trace: boolean;
   private readonly alarm: SignInAlarm | undefined;
+  readonly care: SessionCare | undefined;
 
   constructor(db: SqlDb, options: AccountsOptions = {}) {
     this.db = db;
@@ -205,6 +253,8 @@ export class Accounts {
     this.sessions = options.sessions === "sessions" ? "sessions" : "auth_sessions";
     this.trace = options.trace === true;
     this.alarm = options.alarm;
+    this.care = options.care;
+    if (this.care && !((this.care.idleDays ?? IDLE_DAYS) > 0 && (this.care.freshMinutes ?? FRESH_MINUTES) > 0)) throw new Error("Accounts: care's idleDays and freshMinutes are above 0");
     if (this.alarm && !this.trace) throw new Error("Accounts: the alarm counts what the trace keeps: trace: true");
     if (this.alarm && !((this.alarm.max ?? ALARM_REFUSALS) >= 1 && (this.alarm.max ?? ALARM_REFUSALS) <= TRACE_REFUSALS)) throw new Error(`Accounts: the alarm's max is from 1 to ${TRACE_REFUSALS}, what the trace keeps`);
   }
@@ -215,6 +265,11 @@ export class Accounts {
 
   async displayName(userId: string): Promise<string | null> {
     return (await this.db.first<{ display_name: string }>("SELECT display_name FROM users WHERE id = ?", [userId]))?.display_name ?? null;
+  }
+
+  /** The account made first, its host's own in an app that one person starts; null when there is none. */
+  async firstUser(): Promise<string | null> {
+    return (await this.db.first<{ id: string }>("SELECT id FROM users ORDER BY created_at, rowid LIMIT 1"))?.id ?? null;
   }
 
   /** How many accounts the host has. */
@@ -309,14 +364,56 @@ export class Accounts {
         params: [await sha256(token), userId, this.iso(), this.iso(SESSION_DAYS * 86_400_000), ...(passkeyId === undefined ? [] : [passkeyId, userId])],
       },
     ]);
-    return opened === 1 ? token : null;
+    if (opened !== 1) return null;
+    if (this.care) {
+      await this.db.batch([
+        { sql: `DELETE FROM auth_session_care WHERE token_hash NOT IN (SELECT token_hash FROM ${this.sessions})`, params: [] },
+        { sql: "INSERT INTO auth_session_care (token_hash, user_id, seen_at, checked_at) VALUES (?, ?, ?, ?)", params: [await sha256(token), userId, this.iso(), passkeyId === undefined ? null : this.iso()] },
+      ]);
+    }
+    return token;
+  }
+
+  /** Notes that the session's person was just checked by their passkey. */
+  async checked(token: string): Promise<void> {
+    const hash = await sha256(token);
+    await this.db.run(
+      `INSERT INTO auth_session_care (token_hash, user_id, seen_at, checked_at) SELECT token_hash, user_id, ?, ? FROM ${this.sessions} WHERE token_hash = ?
+       ON CONFLICT (token_hash) DO UPDATE SET checked_at = excluded.checked_at, seen_at = excluded.seen_at`,
+      [this.iso(), this.iso(), hash],
+    );
+  }
+
+  /** Whether the session's person was checked by their passkey in the last minutes. */
+  async freshlyChecked(token: string | undefined): Promise<boolean> {
+    if (!token) return false;
+    const since = this.iso(-(this.care?.freshMinutes ?? FRESH_MINUTES) * 60_000);
+    return Boolean(await this.db.first("SELECT 1 AS x FROM auth_session_care WHERE token_hash = ? AND checked_at > ?", [await sha256(token), since]));
+  }
+
+  /** Keeps a device of the account, by its cookie; whether it is a new one. */
+  async knowDevice(userId: string, cookie: string): Promise<boolean> {
+    return (await this.db.run("INSERT INTO auth_devices (user_id, device_hash, since) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", [userId, await sha256(cookie), this.iso()])).changes === 1;
   }
 
   /** The person of a session token, or null when unknown or ended. */
   async sessionUser(token: string | undefined): Promise<string | null> {
     if (!token) return null;
-    const r = await this.db.first<{ user_id: string; expires_at: string }>(`SELECT user_id, expires_at FROM ${this.sessions} WHERE token_hash = ?`, [await sha256(token)]);
-    return r && r.expires_at > this.iso() ? r.user_id : null;
+    const hash = await sha256(token);
+    const r = await this.db.first<{ user_id: string; created_at: string; expires_at: string }>(`SELECT user_id, created_at, expires_at FROM ${this.sessions} WHERE token_hash = ?`, [hash]);
+    if (!r || r.expires_at <= this.iso()) return null;
+    if (!this.care) return r.user_id;
+    const seen = (await this.db.first<{ seen_at: string }>("SELECT seen_at FROM auth_session_care WHERE token_hash = ?", [hash]))?.seen_at;
+    // A session from before the care is not ended by it: it is seen from now on.
+    if (seen !== undefined && seen <= this.iso(-(this.care.idleDays ?? IDLE_DAYS) * 86_400_000)) {
+      await this.closeSession(token);
+      return null;
+    }
+    // Written once an hour at most: a read stays a read.
+    if (seen === undefined || seen <= this.iso(-3_600_000)) {
+      await this.db.run("INSERT INTO auth_session_care (token_hash, user_id, seen_at) VALUES (?, ?, ?) ON CONFLICT (token_hash) DO UPDATE SET seen_at = excluded.seen_at", [hash, r.user_id, this.iso()]);
+    }
+    return r.user_id;
   }
 
   /** Ends every session of a person but the caller's; answers how many. */
@@ -404,6 +501,9 @@ export const SIGN_IN_TEXTS = {
   device: "Le nom de l'appareil fait 60 caractères au plus.",
   origin: "Origine refusée.",
   invite: "Code d'invitation incorrect.",
+  recheck: "Confirmez que c'est vous, avec votre clé d'accès.",
+  mayNotInvite: "Seule la personne qui tient l'app peut inviter.",
+  unknownInvitation: "Cette invitation n'existe plus.",
   signUpEnded: "Cette inscription a expiré : recommencez.",
   signInEnded: "Cette connexion a expiré : recommencez.",
   unchecked: "La clé d'accès n'a pas pu être vérifiée.",
@@ -424,8 +524,15 @@ export interface PasskeyConfig {
   cookie: string;
   /** @simplewebauthn/server. */
   lib: WebAuthnLib;
-  /** When set, a new account is made only with this code (the host's owner hands it out). */
+  /**
+   * When set, a new account is made only with this code (the host's owner hands it out). It serves everybody, for as long as
+   * it is there: with `invitations`, it makes the first account alone.
+   */
   invite?: string;
+  /** Each new account needs an invitation of its own, which serves once and ends by itself (./invitations.ts). */
+  invitations?: Invitations;
+  /** Who may invite: the account made first by default. */
+  mayInvite?: (userId: string) => boolean | Promise<boolean>;
   /** Called once a new account exists, its first passkey checked. */
   onNewUser?: (userId: string) => void | Promise<void>;
   texts?: Partial<SignInTexts>;
@@ -449,8 +556,16 @@ export interface PasskeyAuth {
   readonly texts: SignInTexts;
   /** An id for a new account. */
   newUserId(): string;
-  /** Whether a new account may be made with this code: true when the host asks none. */
-  admits(invite: unknown): Promise<boolean>;
+  /** Whether a new account, `userId`, may be made with this code: true when the host asks none. */
+  admits(invite: unknown, userId?: string): Promise<boolean>;
+  /** Uses the invitation of an account about to be made; false when it no longer opens anything. */
+  takesIn(userId: string): Promise<boolean>;
+  /**
+   * Before a serious act (take everything out, erase, change who gets in): null to go on, or the answer to give, which the page's
+   * `signIn.sure()` turns into a check by passkey. Always null without `care`, over http (this computer alone), and for an
+   * account that has no passkey yet.
+   */
+  unsure(c: Context): Promise<Response | null>;
   /** Opens the session of a person already checked. `isNew`: their account was just made, so onNewUser is called first. */
   enter(c: Context, userId: string, options?: { isNew?: boolean }): Promise<void>;
 }
@@ -507,8 +622,29 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   const currentUser = (c: Context) => accounts.sessionUser(getCookie(c, SESSION));
   const sameOrigin = (c: Context) => c.req.header("origin") === cfg.origin;
   const forget = (c: Context) => void deleteCookie(c, SESSION, { path: "/", secure });
+  const DEVICE = cookieName("device");
+  /** Tells of a new way in, after the answer: it waits for nobody's server. */
+  const tellOf = (c: Context, way: NewWay) => {
+    const told = (async () => accounts.care?.tell?.(way))().catch(() => undefined);
+    try {
+      c.executionCtx.waitUntil(told); // Workers end with the answer otherwise
+    } catch {
+      // On Node there is none, and none is needed.
+    }
+  };
+  const unsure: PasskeyAuth["unsure"] = async (c) => {
+    if (!accounts.care || !secure || (await accounts.freshlyChecked(getCookie(c, SESSION)))) return null;
+    const userId = await currentUser(c);
+    if (userId && !(await accounts.passkeysOf(userId)).length) return null;
+    return c.json({ error: say.recheck, code: "recheck" }, 403);
+  };
   const giveSession = async (c: Context, userId: string, kind: EventKind, token: string) => {
     await note(c, kind, userId, token);
+    if (accounts.care) {
+      const device = getCookie(c, DEVICE) ?? randomToken();
+      setCookie(c, DEVICE, device, { ...base, path: "/", sameSite: "Lax", maxAge: 400 * 86_400 });
+      if ((await accounts.knowDevice(userId, device)) && kind === "sign-in") tellOf(c, { userId, kind, device: deviceFrom(c) });
+    }
     setCookie(c, SESSION, token, { ...base, path: "/", sameSite: "Lax", maxAge: SESSION_DAYS * 86_400 });
   };
   const putChallenge = async (c: Context, ch: Challenge) =>
@@ -519,10 +655,21 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return accounts.takeChallenge(id, kind);
   };
   // Their hashes are compared, so the time taken says nothing of the code.
-  const admits = async (given: unknown) => !cfg.invite || (await sha256(typeof given === "string" ? given : "")) === (await sha256(cfg.invite));
+  const sharedCode = async (given: unknown) => (await sha256(typeof given === "string" ? given : "")) === (await sha256(cfg.invite!));
+  const { invitations } = cfg;
+  const admits: PasskeyAuth["admits"] = async (given, userId = "") => {
+    if (!invitations) return !cfg.invite || sharedCode(given);
+    if (cfg.invite && (await sharedCode(given))) return (await accounts.count()) === 0;
+    return invitations.hold(given, userId);
+  };
+  // With no account yet, the shared code alone let them come this far.
+  const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0);
+  const mayInvite = async (userId: string) => (cfg.mayInvite ? cfg.mayInvite(userId) : (await accounts.firstUser()) === userId);
   const enter: PasskeyAuth["enter"] = async (c, userId, { isNew = false } = {}) => {
     if (isNew) await cfg.onNewUser?.(userId);
-    await giveSession(c, userId, isNew ? "sign-up" : "sign-in", await accounts.openSession(userId));
+    const token = await accounts.openSession(userId);
+    if (isNew && accounts.care) await accounts.checked(token);
+    await giveSession(c, userId, isNew ? "sign-up" : "sign-in", token);
   };
   const userOut = async (id: string) => ({ id, displayName: await accounts.displayName(id) });
 
@@ -540,13 +687,17 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     const signedIn = await currentUser(c);
     const b = await jsonBody(c);
     if (!b) return c.json({ error: say.body, field: "body" }, 400);
-    if (!signedIn && !(await admits(b.invite))) {
+    // An invitation is held for the account it makes, so that account's id comes first.
+    const held = !signedIn && invitations ? newUserId() : undefined;
+    if (!signedIn && !(await admits(b.invite, held))) {
       await note(c, "refused-invite");
       return c.json({ error: say.invite, field: "invite" }, 403);
     }
+    const no = signedIn ? await unsure(c) : null;
+    if (no) return no;
     const name = signedIn ? await accounts.displayName(signedIn) : shortText(b.displayName);
     if (!name) return c.json({ error: say.name, field: "displayName" }, 400);
-    const userId = signedIn ?? newUserId();
+    const userId = signedIn ?? held ?? newUserId();
     const existing = signedIn ? await accounts.passkeysOf(signedIn) : [];
     const options = await lib.generateRegistrationOptions({
       rpName: cfg.name,
@@ -581,6 +732,10 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     if (!result?.verified || !result.registrationInfo) return c.json({ error: say.unchecked }, 400);
     const { credential } = result.registrationInfo;
     if (await accounts.passkey(credential.id)) return c.json({ error: say.known }, 409);
+    if (ch.displayName !== null && !(await takesIn(ch.userId))) {
+      await note(c, "refused-invite");
+      return c.json({ error: say.invite, field: "invite" }, 400);
+    }
     const added = await accounts.addPasskey(
       { id: credential.id, userId: ch.userId, publicKey: toB64url(credential.publicKey), counter: credential.counter, transports: credential.transports ?? [], deviceLabel },
       ch.displayName,
@@ -589,9 +744,57 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     // Signed out from another device since the check above.
     if (!added) return c.json({ error: say.signUpEnded }, 400);
     if (ch.displayName !== null) await enter(c, ch.userId, { isNew: true });
-    else await note(c, "passkey-added", ch.userId);
+    else {
+      await note(c, "passkey-added", ch.userId);
+      if (accounts.care) await accounts.checked(getCookie(c, SESSION)!);
+      tellOf(c, { userId: ch.userId, kind: "passkey-added", device: deviceFrom(c) });
+    }
     return c.json({ user: await userOut(ch.userId) }, 201);
   });
+
+  /** The passkey that answered a challenge, or null with the account it names when there is one. */
+  const proven = async (response: unknown, challenge: string): Promise<{ pk: Passkey | null; ok: boolean; counter: number }> => {
+    const id = (response as { id?: unknown } | null | undefined)?.id;
+    const pk = typeof id === "string" ? await accounts.passkey(id) : null;
+    if (!pk) return { pk, ok: false, counter: 0 };
+    const result = await lib
+      .verifyAuthenticationResponse({
+        response: response as never,
+        expectedChallenge: challenge,
+        expectedOrigin: cfg.origin,
+        expectedRPID: rpID,
+        credential: { id: pk.id, publicKey: fromB64url(pk.publicKey), counter: pk.counter, transports: pk.transports as never },
+        requireUserVerification: true,
+      })
+      .catch(() => null);
+    return { pk, ok: result?.verified === true, counter: result?.authenticationInfo?.newCounter ?? 0 };
+  };
+
+  if (accounts.care) {
+    routes.post("/auth/recheck/options", async (c) => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      const allowCredentials = (await accounts.passkeysOf(userId)).map((p) => ({ id: p.id, transports: p.transports as never }));
+      const options = await lib.generateAuthenticationOptions({ rpID, userVerification: "required", allowCredentials });
+      await putChallenge(c, { challenge: options.challenge, kind: "login", userId, displayName: null });
+      return c.json(options);
+    });
+    routes.post("/auth/recheck/verify", async (c) => {
+      const userId = await currentUser(c);
+      const b = await jsonBody(c);
+      const ch = await takeChallenge(c, "login");
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      if (!b || !ch || ch.userId !== userId) return c.json({ error: say.signInEnded }, 400);
+      const { pk, ok, counter } = await proven(b.response, ch.challenge);
+      if (!ok || pk?.userId !== userId) {
+        await note(c, "refused-sign-in", userId);
+        return c.json({ error: say.unchecked }, 401);
+      }
+      await accounts.usePasskey(pk.id, counter);
+      await accounts.checked(getCookie(c, SESSION)!);
+      return c.json({ checked: true });
+    });
+  }
 
   routes.post("/auth/login/options", async (c) => {
     const options = await lib.generateAuthenticationOptions({ rpID, userVerification: "required", allowCredentials: [] });
@@ -604,27 +807,16 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     if (!b) return c.json({ error: say.body, field: "body" }, 400);
     const ch = await takeChallenge(c, "login");
     if (!ch) return c.json({ error: say.signInEnded }, 400);
-    const id = (b.response as { id?: unknown } | null | undefined)?.id;
-    const pk = typeof id === "string" ? await accounts.passkey(id) : null;
+    const { pk, ok, counter } = await proven(b.response, ch.challenge);
     if (!pk) {
       await note(c, "refused-sign-in");
       return c.json({ error: say.unknown }, 401);
     }
-    const result = await lib
-      .verifyAuthenticationResponse({
-        response: b.response as never,
-        expectedChallenge: ch.challenge,
-        expectedOrigin: cfg.origin,
-        expectedRPID: rpID,
-        credential: { id: pk.id, publicKey: fromB64url(pk.publicKey), counter: pk.counter, transports: pk.transports as never },
-        requireUserVerification: true,
-      })
-      .catch(() => null);
-    if (!result?.verified) {
+    if (!ok) {
       await note(c, "refused-sign-in", pk.userId);
       return c.json({ error: say.unchecked }, 401);
     }
-    await accounts.usePasskey(pk.id, result.authenticationInfo.newCounter);
+    await accounts.usePasskey(pk.id, counter);
     const token = await accounts.openSession(pk.userId, pk.id);
     // Taken off the account from another device since it was read.
     if (!token) {
@@ -638,6 +830,8 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   routes.post("/auth/passkeys/remove", async (c) => {
     const userId = await currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
+    const no = await unsure(c);
+    if (no) return no;
     const id = (await jsonBody(c))?.id;
     const found = (await accounts.passkeysOf(userId)).filter((p) => shownId(p) === id);
     if (found.length !== 1) return c.json({ error: say.unknown }, 404);
@@ -677,6 +871,34 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return c.json({ closed: id });
   });
 
+  if (invitations) {
+    /** The person who may invite, or the answer to give. */
+    const inviter = async (c: Context): Promise<string | Response> => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      return (await mayInvite(userId)) ? userId : c.json({ error: say.mayNotInvite }, 403);
+    };
+    routes.get("/auth/invitations", async (c) => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      return c.json((await mayInvite(userId)) ? { may: true, invitations: await invitations.list() } : { may: false });
+    });
+    routes.post("/auth/invitations", async (c) => {
+      const who = await inviter(c);
+      if (typeof who !== "string") return who;
+      const label = shortText((await jsonBody(c))?.name);
+      if (!label) return c.json({ error: say.name, field: "name" }, 400);
+      return c.json(await invitations.draw(label, { by: who }), 201);
+    });
+    routes.post("/auth/invitations/withdraw", async (c) => {
+      const who = await inviter(c);
+      if (typeof who !== "string") return who;
+      const id = (await jsonBody(c))?.id;
+      if (typeof id !== "string" || !(await invitations.withdraw(id))) return c.json({ error: say.unknownInvitation }, 404);
+      return c.json({ withdrawn: id });
+    });
+  }
+
   routes.get("/auth/events", async (c) => {
     const userId = await currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
@@ -690,7 +912,7 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return c.json({ mode: "passkey", user: await userOut(userId), passkeys });
   });
 
-  routes.get("/auth/mode", (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite) }));
+  routes.get("/auth/mode", (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || invitations) }));
 
-  return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, enter };
+  return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, takesIn, unsure, enter };
 }

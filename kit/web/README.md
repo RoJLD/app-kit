@@ -1060,6 +1060,24 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   member's (`mayActFor(caller, memberId)`).
 - **`attach(token, userId)`** gives an account the member's place when they sign in with their link in hand: their history
   stays, the link ends. A second organiser joins so: added, invited by their link, signed in, then `setRole`.
+- **The care of the sessions** (0.80.0), off by default: add `SESSION_CARE_MIGRATION`, then `new Accounts(db, { care: {} })` or
+  `createOpening({ ..., care: {} })`. Three things:
+  - a session nobody used for 14 days ends (`idleDays`), before its 30 days;
+  - adding or removing a passkey, and changing who gets in, ask the person's passkey again when they were not checked in the last
+    five minutes (`freshMinutes`), so an unlocked phone is not enough. The app asks it before its own serious acts (take
+    everything out, erase): `const no = await signIn.unsure(c); if (no) return no;`. On the page, `signIn.sure(() => act())` does
+    the act, shows the device's prompt when the server asked for it, and does it again; the act's error must carry the answer's
+    `code`. `register()` and `removePasskey()` do so by themselves; the opening's client does not:
+    `signIn.sure(() => opening.invite("Bo"))`. Nothing is asked over http, on this computer alone;
+  - `tell({ userId, kind, device })` is called when an account is entered from a browser it never came from, or gets one more
+    passkey. Send it to that person: `tell: (w) => alerts.tell(w.userId, { title: "Nouvelle connexion", body: w.device ??
+    "Appareil inconnu", url: "/" })`. A browser is known by a cookie of its own, so one whose cookies were erased is new.
+- **Invitations of one use** (0.79.0): `invite` is one code for everybody, for as long as it stays in the settings. Add
+  `INVITATIONS_MIGRATION`, then `passkeyAuth(accounts, { ..., invite, invitations: new Invitations(db) })`: `invite` then makes the
+  first account alone, and each other person needs a code of their own, seven days, one use. On the page, `signIn.drawInvitation(name)` answers
+  `{ code }`, shown once; `signIn.invitations()` lists those under way and says whether this person may invite, and
+  `signIn.withdrawInvitation(id)` ends one. The first account invites, or whoever `mayInvite(userId)` says. The accounts
+  already made do not change. An app with the opening setting has invitations of its own (below) and needs none of this.
 - **A lost device**: an organiser calls `releaseAccount(space, memberId)`, then draws a personal link; the person signs up
   again and finds their place and history. A second passkey (`register()` while signed in) avoids it: from the device they
   still have, `signIn.removePasskey(id)` (0.22.0; `id` from `me().passkeys`) takes the lost one's off and signs the account
@@ -1146,6 +1164,12 @@ buildServer({ routes: app, port, webRoot, admit: opening.admit });   // in place
 - **The kit opens no network door.** The server still listens on 127.0.0.1. The owner sets up what carries the address to
   it (`tailscale serve`, a tunnel); it must keep the `Host` it was asked and add the usual `X-Forwarded-For`. `private` and
   `internet` differ by what the owner sets up there: the app cannot see which it is, and asks the same of everybody.
+- **An app that keeps money, health or secrets is never opened to the internet** (0.78.0): `createOpening({ ...,
+  atMost: "private" })` in its server, and `"open_at_most": "private"` in its `kit.json`, which the command on the computer and
+  `place` read; `"me"` for an app that is never opened at all. The page and the command refuse to go further, and a store that
+  says otherwise is read as closed. What carries the address is not trusted either: a request that comes by it from no private
+  address (`X-Forwarded-For`), through Tailscale Funnel or a tunnel for instance, gets no answer. A proxy that hides its
+  visitors behind an address of its own is not seen.
 - **The owner's account takes the data already there**: its id is the one the app writes today (`localUser`, `"local"` by
   default; `kit.json` `alone.user` says the same to the command below). Opening for the first time asks their name.
 - **By Tailscale, one command** (0.57.0, ADR-2026-12-26-kit-phone-by-tailscale): `node tools/app.mjs access phone --name

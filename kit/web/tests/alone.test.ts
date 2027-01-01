@@ -930,6 +930,28 @@ describe("access: who can reach the app, from this computer", () => {
     expect(notes()).toEqual(["tomatoes"]);
   });
 
+  it("never opens further than kit.json says, whatever the command, and reads a store that says so as closed", async () => {
+    ready();
+    await run("access", "internet", "--at", AT, "--name", "Alice", "--apply");
+    const file = join(root, "kit.json"), kit = JSON.parse(readFileSync(file, "utf8"));
+    const say = (open_at_most: unknown) => writeFileSync(file, JSON.stringify({ ...kit, open_at_most }));
+    say("private");
+    lines.length = 0;
+    expect(await run("access")).toBe(0);
+    expect(says()).toContain("opened to this computer alone");
+    for (const ask of [["access", "internet", "--at", AT], ["access", "internet", "--at", AT, "--apply"], ["place", "cloudflare", "--at", AT], ["place", "server", "--at", AT]]) {
+      lines.length = 0;
+      expect(await run(...ask)).toBe(2);
+      expect(says()).toContain("never opened to the internet");
+    }
+    expect(await run("access", "private", "--at", AT, "--apply")).toBe(0);
+    say("me");
+    expect(await run("access", "private", "--at", AT)).toBe(2);
+    say("friends");
+    expect(await run("access")).toBe(2);
+    expect(says()).toContain("open_at_most must be one of");
+  });
+
   it("refuses an app without the setting, and a word it does not know", async () => {
     expect(await run("access")).toBe(2);
     write("x");
