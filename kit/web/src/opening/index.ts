@@ -18,7 +18,7 @@
 //
 // A person comes by an invitation of the owner, never by themselves. Node or Workers: no Node import.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
+import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
 import type { SqlDb } from "../store/db.ts";
 import { LEVELS, OpeningRefused, openingStore, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
 
@@ -49,6 +49,8 @@ export interface OpeningOptions {
   cookie: string;
   /** Keeps the trace of sign-ins and refusals (accounts' SIGN_IN_TRACE_MIGRATION, the app's): off by default. */
   trace?: boolean;
+  /** Tells the owner of an unusual number of refusals (accounts' SignInAlarm); needs the trace. */
+  alarm?: SignInAlarm;
   /** @simplewebauthn/server. */
   lib: WebAuthnLib;
   /** The user id the app's data carries while nobody signs in; the owner's account takes it. "local" by default. */
@@ -81,7 +83,7 @@ export function createOpening(options: OpeningOptions): Opening {
   const { db, port } = options;
   const say: OpeningTexts = { ...OPENING_TEXTS, ...options.texts };
   const store = openingStore(db, options);
-  const accounts = new Accounts(db, { now: options.now, trace: options.trace });
+  const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm });
   const mine = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const hostOf = (request: Request) => request.headers.get("host") ?? new URL(request.url).host;
 

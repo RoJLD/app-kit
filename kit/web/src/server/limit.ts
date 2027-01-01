@@ -1,6 +1,9 @@
 // A rate limit for the sign-in routes: so many requests a window per client, then
 // 429 with Retry-After. buildServer (./server/node) mounts it on /auth/* by default; an app may mount it elsewhere.
-// No Node import: the Workers entry can use it too (one isolate's memory there, a first line, not a global count).
+// workerEntry (./worker) does the same. No Node import.
+//
+// The counts are in this process's memory, or in the app's store with `db`: Cloudflare runs an app in many isolates, each
+// with its own memory, so a count kept there is not the client's.
 //
 // The client is its address, loopback-aware: the app's server listens on 127.0.0.1 only (ADR-017), so a request whose
 // peer is the loopback came from this machine or through a local proxy or tunnel (Caddy, cloudflared) in front of it;
@@ -13,6 +16,20 @@
 // minute stays under the first limit.
 // An IPv6 address counts with its /64 (clientBlock): a home or a phone is given at least that many, and changes at will.
 import type { Context, MiddlewareHandler } from "hono";
+import { sha256 } from "../accounts/random.ts";
+import type { SqlDb } from "../store/db.ts";
+
+/** The counts' table, for `db`: the app's migration. A client is there by a hash of its address, until its window ends. */
+export const LIMITS_MIGRATION = `-- The sign-in rate limit's counts (@hub/web-kit/server/limit), shared by every copy of the app that runs. A row is a
+-- client's window under way; the ended ones go as new ones come. said: whether its stop was told.
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  reset INTEGER NOT NULL,
+  said INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS rate_limits_reset ON rate_limits (reset);
+`;
 
 export interface RateLimitOptions {
   /** The window, in milliseconds (60 000 by default): a client's count starts again after it. */
@@ -35,6 +52,11 @@ export interface RateLimitOptions {
    * (`() => accounts.note("refused-too-many")`) or to tell the owner. What it throws changes nothing to the answer.
    */
   onBlocked?: (c: Context) => unknown;
+  /**
+   * Keeps the counts in the app's store (LIMITS_MIGRATION) and not in memory: every copy of the app counts together, and a
+   * restart forgets nothing. When the store cannot answer, its table missing for one, memory counts and the log says so once.
+   */
+  db?: SqlDb | ((c: Context) => SqlDb);
   /** The clock (tests). */
   now?: () => number;
 }
@@ -100,8 +122,18 @@ interface Bucket {
   said: boolean;
 }
 
-/** Counts by client in fixed windows, `maxKeys` clients at most: past it, the ended windows go, then the oldest. */
-class Windows {
+/** Counts by client in fixed windows. */
+interface Counts {
+  /** The client's window under way, or none. */
+  at(k: string, t: number): Bucket | undefined | Promise<Bucket | undefined>;
+  /** Counts one more. */
+  add(k: string, t: number): Bucket | Promise<Bucket>;
+  /** Whether this is the first time the window's stop is told. */
+  say(k: string, b: Bucket): boolean | Promise<boolean>;
+}
+
+/** In memory, `maxKeys` clients at most: past it, the ended windows go, then the oldest. */
+class Windows implements Counts {
   readonly max: number;
   readonly #windowMs: number;
   readonly #maxKeys: number;
@@ -112,12 +144,15 @@ class Windows {
     this.#windowMs = windowMs;
     this.#maxKeys = maxKeys;
   }
-  /** The client's window under way, or none. */
   at(k: string, t: number): Bucket | undefined {
     const b = this.#buckets.get(k);
     return b && b.reset > t ? b : undefined;
   }
-  /** Counts one more. */
+  say(_k: string, b: Bucket): boolean {
+    const first = !b.said;
+    b.said = true;
+    return first;
+  }
   add(k: string, t: number): Bucket {
     let b = this.at(k, t);
     if (!b) {
@@ -138,17 +173,71 @@ class Windows {
   }
 }
 
+interface Row {
+  count: number;
+  reset: number;
+}
+
+/** In the app's store. Each count is one write, so two copies of the app that count at once lose none. */
+class StoredWindows implements Counts {
+  readonly #db: SqlDb;
+  readonly #kind: string;
+  readonly #windowMs: number;
+  constructor(db: SqlDb, kind: string, windowMs: number) {
+    this.#db = db;
+    this.#kind = kind;
+    this.#windowMs = windowMs;
+  }
+  async #key(k: string): Promise<string> {
+    return `${this.#kind}:${await sha256(k)}`;
+  }
+  async at(k: string, t: number): Promise<Bucket | undefined> {
+    const r = await this.#db.first<Row>("SELECT count, reset FROM rate_limits WHERE key = ? AND reset > ?", [await this.#key(k), t]);
+    return r ? { ...r, said: false } : undefined;
+  }
+  async add(k: string, t: number): Promise<Bucket> {
+    const r = await this.#db.first<Row>(
+      `INSERT INTO rate_limits (key, count, reset) VALUES (?1, 1, ?2)
+       ON CONFLICT (key) DO UPDATE SET
+         count = CASE WHEN reset > ?3 THEN count + 1 ELSE 1 END,
+         said = CASE WHEN reset > ?3 THEN said ELSE 0 END,
+         reset = CASE WHEN reset > ?3 THEN reset ELSE ?2 END
+       RETURNING count, reset`,
+      [await this.#key(k), t + this.#windowMs, t],
+    );
+    if (!r) throw new Error("rate_limits: nothing counted");
+    if (r.count === 1) await this.#db.run("DELETE FROM rate_limits WHERE reset <= ?", [t]);
+    return { ...r, said: false };
+  }
+  async say(k: string): Promise<boolean> {
+    return (await this.#db.run("UPDATE rate_limits SET said = 1 WHERE key = ? AND said = 0", [await this.#key(k)])).changes === 1;
+  }
+}
+
 /** The middleware: counts each client's requests in a fixed window and answers 429 past `max`, or past its refusals. */
 export function rateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
-  const { windowMs = 60_000, max = 20, methods = WRITES, key = (c) => clientBlock(clientAddress(c)), maxKeys = 10_000, refusals, onBlocked, now = Date.now } = options;
+  const { windowMs = 60_000, max = 20, methods = WRITES, key = (c) => clientBlock(clientAddress(c)), maxKeys = 10_000, refusals, onBlocked, db, now = Date.now } = options;
+  const refusedMs = (refusals && refusals.windowMs) || REFUSALS.windowMs;
   const requests = new Windows(max, windowMs, maxKeys);
-  const refused = refusals ? new Windows(refusals.max, refusals.windowMs ?? REFUSALS.windowMs, maxKeys) : null;
+  const refused = refusals ? new Windows(refusals.max, refusals.windowMs ?? refusedMs, maxKeys) : null;
+  let told = false;
+  /** One act on the counts: in the store when there is one that answers, else in memory. */
+  const on = async <T>(c: Context, memory: Windows, act: (counts: Counts) => T | Promise<T>): Promise<T> => {
+    if (!db) return act(memory);
+    try {
+      const store = typeof db === "function" ? db(c) : db;
+      return await act(memory === refused ? new StoredWindows(store, "refused", refusedMs) : new StoredWindows(store, "asked", windowMs));
+    } catch (e) {
+      if (!told) console.warn(`rate limit: counted in memory, the store does not answer (LIMITS_MIGRATION): ${(e as Error).message}`);
+      told = true;
+      return act(memory);
+    }
+  };
   const counted = methods === "all" ? null : new Set(methods.map((m) => m.toUpperCase()));
   const secondsTo = (b: Bucket, t: number) => Math.max(1, Math.ceil((b.reset - t) / 1000));
 
-  const stop = async (c: Context, b: Bucket, limit: number, t: number): Promise<Response> => {
-    if (!b.said) {
-      b.said = true;
+  const stop = async (c: Context, memory: Windows, k: string, b: Bucket, t: number): Promise<Response> => {
+    if (await on(c, memory, (counts) => counts.say(k, b))) {
       try {
         await onBlocked?.(c);
       } catch {
@@ -158,7 +247,7 @@ export function rateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
     const resetSec = secondsTo(b, t);
     const res = c.json({ error: "too many requests", retryAfter: resetSec }, 429);
     res.headers.set("Retry-After", String(resetSec));
-    res.headers.set("RateLimit-Limit", String(limit));
+    res.headers.set("RateLimit-Limit", String(memory.max));
     res.headers.set("RateLimit-Remaining", "0");
     res.headers.set("RateLimit-Reset", String(resetSec));
     return res;
@@ -168,12 +257,12 @@ export function rateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
     if (counted && !counted.has(c.req.method)) return next();
     const t = now();
     const k = key(c);
-    const held = refused?.at(k, t);
-    if (refused && held && held.count >= refused.max) return stop(c, held, refused.max, t);
-    const b = requests.add(k, t);
-    if (b.count > max) return stop(c, b, max, t);
+    const held = refused ? await on(c, refused, (counts) => counts.at(k, t)) : undefined;
+    if (refused && held && held.count >= refused.max) return stop(c, refused, k, held, t);
+    const b = await on(c, requests, (counts) => counts.add(k, t));
+    if (b.count > max) return stop(c, requests, k, b, t);
     await next();
-    if (refused && REFUSED.has(c.res.status)) refused.add(k, now());
+    if (refused && REFUSED.has(c.res.status)) await on(c, refused, (counts) => counts.add(k, now()));
     c.res.headers.set("RateLimit-Limit", String(max));
     c.res.headers.set("RateLimit-Remaining", String(max - b.count));
     c.res.headers.set("RateLimit-Reset", String(secondsTo(b, t)));
