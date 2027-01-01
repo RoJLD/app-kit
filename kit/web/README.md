@@ -1060,6 +1060,12 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   member's (`mayActFor(caller, memberId)`).
 - **`attach(token, userId)`** gives an account the member's place when they sign in with their link in hand: their history
   stays, the link ends. A second organiser joins so: added, invited by their link, signed in, then `setRole`.
+- **Invitations of one use** (0.79.0): `invite` is one code for everybody, for as long as it stays in the settings. Add
+  `INVITATIONS_MIGRATION`, then `passkeyAuth(accounts, { ..., invite, invitations: new Invitations(db) })`: `invite` then makes the
+  first account alone, and each other person needs a code of their own, seven days, one use. On the page, `signIn.drawInvitation(name)` answers
+  `{ code }`, shown once; `signIn.invitations()` lists those under way and says whether this person may invite, and
+  `signIn.withdrawInvitation(id)` ends one. The first account invites, or whoever `mayInvite(userId)` says. The accounts
+  already made do not change. An app with the opening setting has invitations of its own (below) and needs none of this.
 - **A lost device**: an organiser calls `releaseAccount(space, memberId)`, then draws a personal link; the person signs up
   again and finds their place and history. A second passkey (`register()` while signed in) avoids it: from the device they
   still have, `signIn.removePasskey(id)` (0.22.0; `id` from `me().passkeys`) takes the lost one's off and signs the account

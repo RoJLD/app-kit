@@ -17,6 +17,9 @@
 //   POST /auth/sessions/close   {id}                     one of them ended, by its id in that list
 //   GET  /auth/events                                    the account's last events, when the app keeps the trace
 //   POST /auth/logout/others                            every other session of the account ended: {ended}
+//   GET  /auth/invitations                              with `invitations`: {may, invitations?}, who may invite sees them
+//   POST /auth/invitations         {name}                a code for one person, once, seven days: {code, invitation}
+//   POST /auth/invitations/withdraw {id}
 //   GET  /auth/me                                        {mode, user, passkeys}; 401 signed out
 //   GET  /auth/mode                                      {mode, invite}: whether a new account needs a code
 //
@@ -27,9 +30,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 // @ts-ignore: an app's type check reads no .js of its packages; the kit's own (tsconfig.json) does.
 import { deviceLabel as deviceOf } from "../client/passkey.js";
 import type { SqlDb } from "../store/db.ts";
+import type { Invitations } from "./invitations.ts";
 import { randomToken, sha256, toB64url } from "./random.ts";
 
 export { randomToken, sha256 } from "./random.ts";
+export * from "./invitations.ts";
 
 /** The accounts' tables: the app's migration. Radar's sessions are in `sessions` (AccountsOptions.sessions). */
 export const ACCOUNTS_MIGRATION = `-- Accounts (@hub/web-kit/accounts): the people who sign in with a passkey. A session's token is never stored, only its
@@ -215,6 +220,11 @@ export class Accounts {
 
   async displayName(userId: string): Promise<string | null> {
     return (await this.db.first<{ display_name: string }>("SELECT display_name FROM users WHERE id = ?", [userId]))?.display_name ?? null;
+  }
+
+  /** The account made first, its host's own in an app that one person starts; null when there is none. */
+  async firstUser(): Promise<string | null> {
+    return (await this.db.first<{ id: string }>("SELECT id FROM users ORDER BY created_at, rowid LIMIT 1"))?.id ?? null;
   }
 
   /** How many accounts the host has. */
@@ -404,6 +414,8 @@ export const SIGN_IN_TEXTS = {
   device: "Le nom de l'appareil fait 60 caractères au plus.",
   origin: "Origine refusée.",
   invite: "Code d'invitation incorrect.",
+  mayNotInvite: "Seule la personne qui tient l'app peut inviter.",
+  unknownInvitation: "Cette invitation n'existe plus.",
   signUpEnded: "Cette inscription a expiré : recommencez.",
   signInEnded: "Cette connexion a expiré : recommencez.",
   unchecked: "La clé d'accès n'a pas pu être vérifiée.",
@@ -424,8 +436,15 @@ export interface PasskeyConfig {
   cookie: string;
   /** @simplewebauthn/server. */
   lib: WebAuthnLib;
-  /** When set, a new account is made only with this code (the host's owner hands it out). */
+  /**
+   * When set, a new account is made only with this code (the host's owner hands it out). It serves everybody, for as long as
+   * it is there: with `invitations`, it makes the first account alone.
+   */
   invite?: string;
+  /** Each new account needs an invitation of its own, which serves once and ends by itself (./invitations.ts). */
+  invitations?: Invitations;
+  /** Who may invite: the account made first by default. */
+  mayInvite?: (userId: string) => boolean | Promise<boolean>;
   /** Called once a new account exists, its first passkey checked. */
   onNewUser?: (userId: string) => void | Promise<void>;
   texts?: Partial<SignInTexts>;
@@ -449,8 +468,10 @@ export interface PasskeyAuth {
   readonly texts: SignInTexts;
   /** An id for a new account. */
   newUserId(): string;
-  /** Whether a new account may be made with this code: true when the host asks none. */
-  admits(invite: unknown): Promise<boolean>;
+  /** Whether a new account, `userId`, may be made with this code: true when the host asks none. */
+  admits(invite: unknown, userId?: string): Promise<boolean>;
+  /** Uses the invitation of an account about to be made; false when it no longer opens anything. */
+  takesIn(userId: string): Promise<boolean>;
   /** Opens the session of a person already checked. `isNew`: their account was just made, so onNewUser is called first. */
   enter(c: Context, userId: string, options?: { isNew?: boolean }): Promise<void>;
 }
@@ -519,7 +540,16 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return accounts.takeChallenge(id, kind);
   };
   // Their hashes are compared, so the time taken says nothing of the code.
-  const admits = async (given: unknown) => !cfg.invite || (await sha256(typeof given === "string" ? given : "")) === (await sha256(cfg.invite));
+  const sharedCode = async (given: unknown) => (await sha256(typeof given === "string" ? given : "")) === (await sha256(cfg.invite!));
+  const { invitations } = cfg;
+  const admits: PasskeyAuth["admits"] = async (given, userId = "") => {
+    if (!invitations) return !cfg.invite || sharedCode(given);
+    if (cfg.invite && (await sharedCode(given))) return (await accounts.count()) === 0;
+    return invitations.hold(given, userId);
+  };
+  // With no account yet, the shared code alone let them come this far.
+  const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0);
+  const mayInvite = async (userId: string) => (cfg.mayInvite ? cfg.mayInvite(userId) : (await accounts.firstUser()) === userId);
   const enter: PasskeyAuth["enter"] = async (c, userId, { isNew = false } = {}) => {
     if (isNew) await cfg.onNewUser?.(userId);
     await giveSession(c, userId, isNew ? "sign-up" : "sign-in", await accounts.openSession(userId));
@@ -540,13 +570,15 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     const signedIn = await currentUser(c);
     const b = await jsonBody(c);
     if (!b) return c.json({ error: say.body, field: "body" }, 400);
-    if (!signedIn && !(await admits(b.invite))) {
+    // An invitation is held for the account it makes, so that account's id comes first.
+    const held = !signedIn && invitations ? newUserId() : undefined;
+    if (!signedIn && !(await admits(b.invite, held))) {
       await note(c, "refused-invite");
       return c.json({ error: say.invite, field: "invite" }, 403);
     }
     const name = signedIn ? await accounts.displayName(signedIn) : shortText(b.displayName);
     if (!name) return c.json({ error: say.name, field: "displayName" }, 400);
-    const userId = signedIn ?? newUserId();
+    const userId = signedIn ?? held ?? newUserId();
     const existing = signedIn ? await accounts.passkeysOf(signedIn) : [];
     const options = await lib.generateRegistrationOptions({
       rpName: cfg.name,
@@ -581,6 +613,10 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     if (!result?.verified || !result.registrationInfo) return c.json({ error: say.unchecked }, 400);
     const { credential } = result.registrationInfo;
     if (await accounts.passkey(credential.id)) return c.json({ error: say.known }, 409);
+    if (ch.displayName !== null && !(await takesIn(ch.userId))) {
+      await note(c, "refused-invite");
+      return c.json({ error: say.invite, field: "invite" }, 400);
+    }
     const added = await accounts.addPasskey(
       { id: credential.id, userId: ch.userId, publicKey: toB64url(credential.publicKey), counter: credential.counter, transports: credential.transports ?? [], deviceLabel },
       ch.displayName,
@@ -677,6 +713,34 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return c.json({ closed: id });
   });
 
+  if (invitations) {
+    /** The person who may invite, or the answer to give. */
+    const inviter = async (c: Context): Promise<string | Response> => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      return (await mayInvite(userId)) ? userId : c.json({ error: say.mayNotInvite }, 403);
+    };
+    routes.get("/auth/invitations", async (c) => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      return c.json((await mayInvite(userId)) ? { may: true, invitations: await invitations.list() } : { may: false });
+    });
+    routes.post("/auth/invitations", async (c) => {
+      const who = await inviter(c);
+      if (typeof who !== "string") return who;
+      const label = shortText((await jsonBody(c))?.name);
+      if (!label) return c.json({ error: say.name, field: "name" }, 400);
+      return c.json(await invitations.draw(label, { by: who }), 201);
+    });
+    routes.post("/auth/invitations/withdraw", async (c) => {
+      const who = await inviter(c);
+      if (typeof who !== "string") return who;
+      const id = (await jsonBody(c))?.id;
+      if (typeof id !== "string" || !(await invitations.withdraw(id))) return c.json({ error: say.unknownInvitation }, 404);
+      return c.json({ withdrawn: id });
+    });
+  }
+
   routes.get("/auth/events", async (c) => {
     const userId = await currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
@@ -690,7 +754,7 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     return c.json({ mode: "passkey", user: await userOut(userId), passkeys });
   });
 
-  routes.get("/auth/mode", (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite) }));
+  routes.get("/auth/mode", (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || invitations) }));
 
-  return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, enter };
+  return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, takesIn, enter };
 }

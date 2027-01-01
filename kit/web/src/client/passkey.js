@@ -199,6 +199,18 @@ export function createSignIn(options = {}) {
     async closeSession(id) {
       return post("sessions/close", { id });
     },
+    /** Whether the person may invite, and the invitations under way: `{ may, invitations?: [{ id, label, createdAt, expiresAt }] }`. */
+    async invitations() {
+      return get("invitations");
+    },
+    /** An invitation for one person, once, for seven days: `{ code, invitation }`. The code is given here alone. @param {string} name */
+    async drawInvitation(name) {
+      return post("invitations", { name });
+    },
+    /** Ends one that was not used yet. @param {string} id */
+    async withdrawInvitation(id) {
+      return post("invitations/withdraw", { id });
+    },
     /** Who is signed in, or null. */
     async me() {
       const res = await ask("me");

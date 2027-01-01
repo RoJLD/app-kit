@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Accounts, ACCOUNTS_MIGRATION, passkeyAuth, randomToken, sha256, type PasskeyConfig } from "../src/accounts/index.ts";
 import { b64urlToBuf, bufToB64url, createSignIn, deviceLabel, inAppBrowser, passkeyAdvice, PASSKEY_TEXTS, PASSKEY_TEXTS_TU, passkeysAvailable, saysPasskey } from "../src/client/passkey.js";
-import { SIGN_IN_TRACE_MIGRATION, TRACE_REFUSALS } from "../src/accounts/index.ts";
+import { Invitations, INVITATIONS_MIGRATION, SIGN_IN_TRACE_MIGRATION, TRACE_REFUSALS } from "../src/accounts/index.ts";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 import { device, type Device } from "./passkey-device.ts";
 
@@ -51,6 +51,69 @@ function browser(app: Hono, { origin = ORIGIN as string | null, keys = device(OR
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("invitations of one use", () => {
+  /** Alice made the first account, with the host's code. */
+  async function house() {
+    const raw = openSqlite(":memory:");
+    raw.exec(ACCOUNTS_MIGRATION + INVITATIONS_MIGRATION + SIGN_IN_TRACE_MIGRATION);
+    const db = sqliteDb(raw), clock = { at: Date.UTC(2027, 0, 1) }, now = () => new Date(clock.at);
+    const accounts = new Accounts(db, { now, trace: true });
+    let u = 0;
+    const auth = passkeyAuth(accounts, { origin: ORIGIN, name: "House", cookie: "house", lib: webauthn, newUserId: () => `user-${++u}`, invite: "first-code", invitations: new Invitations(db, { now }) });
+    const app = new Hono().route("/", auth.routes);
+    const alice = browser(app);
+    await alice.register({ displayName: "Alice", invite: "first-code" });
+    return { app, db, accounts, clock, alice };
+  }
+
+  it("lets one person in, once, and the shared code makes the first account alone", async () => {
+    const { app, db, accounts, alice } = await house();
+    await expect(browser(app).register({ displayName: "Eve", invite: "first-code" })).rejects.toThrow("incorrect");
+    const { code, invitation } = await alice.drawInvitation("Bo, du 3e");
+    expect(JSON.stringify(await db.all("SELECT * FROM invitations"))).not.toContain(code);
+    expect(await alice.invitations()).toEqual({ may: true, invitations: [invitation] });
+    const bo = browser(app);
+    // The device's window closed once: the same code still serves.
+    expect((await bo.post("/auth/register/options", { displayName: "Bo", invite: code })).status).toBe(200);
+    await bo.register({ displayName: "Bo", invite: code });
+    expect(await accounts.count()).toBe(2);
+    await expect(browser(app).register({ displayName: "Eve", invite: code })).rejects.toThrow("incorrect");
+    expect(await alice.invitations()).toEqual({ may: true, invitations: [] });
+    // Who was invited invites nobody.
+    expect(await bo.invitations()).toEqual({ may: false });
+    await expect(bo.drawInvitation("Cy")).rejects.toMatchObject({ status: 403 });
+    await expect(browser(app).drawInvitation("Cy")).rejects.toMatchObject({ status: 401 });
+    expect(await (await bo.call("/auth/mode")).json()).toEqual({ mode: "passkey", invite: true });
+  });
+
+  it("gives an account to one of two who use the same code at once", async () => {
+    const { app, accounts, alice } = await house();
+    const { code } = await alice.drawInvitation("Bo");
+    const [a, b] = [browser(app), browser(app)];
+    const asked = [];
+    for (const who of [a, b]) asked.push((await (await who.post("/auth/register/options", { displayName: "Bo", invite: code })).json()) as Json);
+    const finish = async (who: typeof a, options: Json) => {
+      const made = await who.keys.create({ publicKey: { ...options, challenge: b64urlToBuf(options.challenge as string), user: { ...(options.user as Json), id: b64urlToBuf((options.user as Json).id as string) } } } as never) as PublicKeyCredential;
+      const r = made.response as AuthenticatorAttestationResponse;
+      return (await who.post("/auth/register/verify", { response: { id: made.id, rawId: bufToB64url(made.rawId), type: made.type, clientExtensionResults: {}, response: { clientDataJSON: bufToB64url(r.clientDataJSON), attestationObject: bufToB64url(r.attestationObject) } } })).status;
+    };
+    expect([await finish(a, asked[0]!), await finish(b, asked[1]!)]).toEqual([400, 201]);
+    expect(await accounts.count()).toBe(2);
+  });
+
+  it("ends by itself, or when it is withdrawn, even with the person half way", async () => {
+    const { app, clock, accounts, alice } = await house();
+    const late = await alice.drawInvitation("Bo"), gone = await alice.drawInvitation("Cy");
+    await alice.withdrawInvitation(gone.invitation.id);
+    await expect(alice.withdrawInvitation(gone.invitation.id)).rejects.toMatchObject({ status: 404 });
+    await expect(browser(app).register({ displayName: "Cy", invite: gone.code })).rejects.toThrow("incorrect");
+    clock.at += 7 * 86_400_000;
+    await expect(browser(app).register({ displayName: "Bo", invite: late.code })).rejects.toThrow("incorrect");
+    expect(await accounts.count()).toBe(1);
+    await expect(alice.drawInvitation(" ")).rejects.toMatchObject({ status: 400 });
+  });
+});
 
 describe("signing in with a passkey, with the real library", () => {
   it("makes an account, signs out, and in again on the same device", async () => {

@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAccess, ACCESS_MIGRATION } from "../src/access/index.ts";
 import { COMMON_ACCOUNT_MIGRATION, commonAccount, type CommonProvider } from "../src/accounts/common.ts";
-import { Accounts, ACCOUNTS_MIGRATION, SIGN_IN_TRACE_MIGRATION, passkeyAuth, type PasskeyConfig } from "../src/accounts/index.ts";
+import { Accounts, ACCOUNTS_MIGRATION, Invitations, INVITATIONS_MIGRATION, SIGN_IN_TRACE_MIGRATION, passkeyAuth, type PasskeyConfig } from "../src/accounts/index.ts";
 import { COMMON_OUTCOME_TEXTS, createCommonAccount } from "../src/client/common-account.js";
 import { createSignIn } from "../src/client/passkey.js";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
@@ -325,4 +325,17 @@ describe("the page's helper", () => {
     vi.stubGlobal("fetch", async () => new Response("no", { status: 500 }));
     await expect(createCommonAccount().state()).rejects.toThrow("500");
   });
+});
+
+it("uses an invitation up by the common account too", async () => {
+  const raw = openSqlite(":memory:");
+  raw.exec(INVITATIONS_MIGRATION);
+  const invitations = new Invitations(sqliteDb(raw));
+  const h = host({ invitations });
+  const { code } = await invitations.draw("Alice");
+  const a = browser(h);
+  await expect(a.common.start("sign-up", { invite: "no" })).rejects.toMatchObject({ status: 403 });
+  expect(await a.trip("sign-up", ALICE, { invite: code })).toBe("signed-up");
+  expect(await invitations.list()).toEqual([]);
+  await expect(browser(h).common.start("sign-up", { invite: code })).rejects.toMatchObject({ status: 403 });
 });
