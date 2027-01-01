@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { ACCOUNTS_MIGRATION, SIGN_IN_TRACE_MIGRATION } from "../src/accounts/index.ts";
+import { ACCOUNTS_MIGRATION, SESSION_CARE_MIGRATION, SIGN_IN_TRACE_MIGRATION } from "../src/accounts/index.ts";
 import { createOpeningClient } from "../src/client/opening.js";
 import { createSignIn } from "../src/client/passkey.js";
 import { createOpening, OPENING_MIGRATION, OPENING_TEXTS, openingStore, publicOrigin, type OpeningOptions } from "../src/opening/index.ts";
@@ -24,7 +24,7 @@ afterAll(() => rmSync(web, { recursive: true, force: true }));
 
 function garden(more: Partial<OpeningOptions> = {}, limited = false) {
   const raw = openSqlite(":memory:");
-  raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + OPENING_MIGRATION + "CREATE TABLE notes (user_id TEXT NOT NULL, text TEXT NOT NULL);");
+  raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + SESSION_CARE_MIGRATION + OPENING_MIGRATION + "CREATE TABLE notes (user_id TEXT NOT NULL, text TEXT NOT NULL);");
   const db = sqliteDb(raw);
   const clock = { at: Date.now() };
   const opening = createOpening({ db, port: PORT, name: "Garden", cookie: "garden", lib: webauthn, now: () => new Date(clock.at), ...more });
@@ -284,6 +284,20 @@ it("notes once that somebody was stopped after too many tries, as its guide says
   const kinds = (await g.opening.accounts.events()).map((e) => e.kind);
   expect(kinds.filter((k) => k === "refused-too-many")).toHaveLength(1);
   expect(kinds[0]).toBe("refused-too-many");
+});
+
+it("asks its owner their passkey again before changing who gets in, and never on this computer", async () => {
+  const care = {};
+  const { alice, g } = await opened({ care });
+  await expect(alice.signIn.sure(() => alice.opening.invite("Bo"))).resolves.toMatchObject({ id: expect.any(String) });
+  g.clock.at += 10 * 60_000;
+  await expect(alice.opening.invite("Cy")).rejects.toMatchObject({ status: 403, code: "recheck" });
+  await expect(alice.signIn.sure(() => alice.opening.invite("Cy"))).resolves.toMatchObject({ id: expect.any(String) });
+  // The computer's holder came in by its key: their passkey belongs to the other address.
+  const here = browser(g, HERE);
+  await here.follow(`${HERE}/#key=${await g.opening.store.ownerKey()}`);
+  g.clock.at += 10 * 60_000;
+  await here.opening.set("me");
 });
 
 describe("an app that is never opened to the internet", () => {

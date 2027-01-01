@@ -18,7 +18,7 @@
 //
 // A person comes by an invitation of the owner, never by themselves. Node or Workers: no Node import.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
+import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
 import { forwardedClient } from "../server/limit.ts";
 import type { SqlDb } from "../store/db.ts";
 import { LEVELS, OpeningRefused, openingStore, privateAddress, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
@@ -58,6 +58,8 @@ export interface OpeningOptions {
   atMost?: Level;
   /** Tells the owner of an unusual number of refusals (accounts' SignInAlarm); needs the trace. */
   alarm?: SignInAlarm;
+  /** The care of the sessions (accounts' SessionCare); the owner is then asked their passkey again before changing who gets in. */
+  care?: SessionCare;
   /** @simplewebauthn/server. */
   lib: WebAuthnLib;
   /** The user id the app's data carries while nobody signs in; the owner's account takes it. "local" by default. */
@@ -90,7 +92,7 @@ export function createOpening(options: OpeningOptions): Opening {
   const { db, port } = options;
   const say: OpeningTexts = { ...OPENING_TEXTS, ...options.texts };
   const store = openingStore(db, options);
-  const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm });
+  const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm, care: options.care });
   const mine = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const hostOf = (request: Request) => request.headers.get("host") ?? new URL(request.url).host;
 
@@ -158,6 +160,10 @@ export function createOpening(options: OpeningOptions): Opening {
     if (user !== store.localUser) return c.json({ error: say.ownerOnly }, 403);
     // A write names the page's own address, as the sign-in's do.
     if (c.req.method !== "GET" && c.req.header("origin") !== doorOf(c.req.raw, await store.read())) return c.json({ error: "foreign origin" }, 403);
+    if (c.req.method !== "GET") {
+      const no = await (await doorFor(c.req.raw)).door?.signIn.unsure(c);
+      if (no) return no;
+    }
     return next();
   };
 

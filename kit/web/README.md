@@ -1060,6 +1060,18 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   member's (`mayActFor(caller, memberId)`).
 - **`attach(token, userId)`** gives an account the member's place when they sign in with their link in hand: their history
   stays, the link ends. A second organiser joins so: added, invited by their link, signed in, then `setRole`.
+- **The care of the sessions** (0.80.0), off by default: add `SESSION_CARE_MIGRATION`, then `new Accounts(db, { care: {} })` or
+  `createOpening({ ..., care: {} })`. Three things:
+  - a session nobody used for 14 days ends (`idleDays`), before its 30 days;
+  - adding or removing a passkey, and changing who gets in, ask the person's passkey again when they were not checked in the last
+    five minutes (`freshMinutes`), so an unlocked phone is not enough. The app asks it before its own serious acts (take
+    everything out, erase): `const no = await signIn.unsure(c); if (no) return no;`. On the page, `signIn.sure(() => act())` does
+    the act, shows the device's prompt when the server asked for it, and does it again; the act's error must carry the answer's
+    `code`. `register()` and `removePasskey()` do so by themselves; the opening's client does not:
+    `signIn.sure(() => opening.invite("Bo"))`. Nothing is asked over http, on this computer alone;
+  - `tell({ userId, kind, device })` is called when an account is entered from a browser it never came from, or gets one more
+    passkey. Send it to that person: `tell: (w) => alerts.tell(w.userId, { title: "Nouvelle connexion", body: w.device ??
+    "Appareil inconnu", url: "/" })`. A browser is known by a cookie of its own, so one whose cookies were erased is new.
 - **Invitations of one use** (0.79.0): `invite` is one code for everybody, for as long as it stays in the settings. Add
   `INVITATIONS_MIGRATION`, then `passkeyAuth(accounts, { ..., invite, invitations: new Invitations(db) })`: `invite` then makes the
   first account alone, and each other person needs a code of their own, seven days, one use. On the page, `signIn.drawInvitation(name)` answers

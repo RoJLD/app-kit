@@ -138,8 +138,24 @@ export function createSignIn(options = {}) {
   const post = async (path, body = {}) => {
     const res = await ask(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(json.error || failed(res.status)), { status: res.status });
+    if (!res.ok) throw Object.assign(new Error(json.error || failed(res.status)), { status: res.status, ...(json.code ? { code: json.code } : {}) });
     return json;
+  };
+  /** Asks the signed-in person for their passkey again. */
+  const recheck = async () => {
+    const publicKey = requestOptions(await post("recheck/options"));
+    const cred = await device(() => credentials().get({ publicKey }));
+    return post("recheck/verify", { response: authenticationJSON(cred) });
+  };
+  /** @template T @param {() => Promise<T>} work @returns {Promise<T>} */
+  const sure = async (work) => {
+    try {
+      return await work();
+    } catch (e) {
+      if (/** @type {any} */ (e)?.code !== "recheck") throw e;
+    }
+    await recheck();
+    return work();
   };
 
   /** @param {string} path */
@@ -156,7 +172,7 @@ export function createSignIn(options = {}) {
      * @param {{ displayName?: string, invite?: string, deviceLabel?: string }} [who]
      */
     async register({ displayName, invite, deviceLabel: label } = {}) {
-      const publicKey = creationOptions(await post("register/options", { displayName, invite }));
+      const publicKey = creationOptions(await sure(() => post("register/options", { displayName, invite })));
       const cred = await device(() => credentials().create({ publicKey }));
       try {
         return await post("register/verify", { response: registrationJSON(cred), deviceLabel: label });
@@ -177,8 +193,13 @@ export function createSignIn(options = {}) {
      * @param {string} id
      */
     async removePasskey(id) {
-      return post("passkeys/remove", { id });
+      return sure(() => post("passkeys/remove", { id }));
     },
+    /**
+     * Does a serious act, asking for the passkey first when the server wants it (an error whose `code` is « recheck »):
+     * `signIn.sure(() => opening.invite("Bo"))`. @template T @param {() => Promise<T>} work @returns {Promise<T>}
+     */
+    sure,
     async signOut() {
       const res = await ask("logout", { method: "POST" });
       if (!res.ok) throw new Error(failed(res.status));
