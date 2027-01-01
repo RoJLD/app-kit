@@ -286,6 +286,28 @@ it("notes once that somebody was stopped after too many tries, as its guide says
   expect(kinds[0]).toBe("refused-too-many");
 });
 
+describe("an app that is never opened to the internet", () => {
+  it("refuses the level, and reads a store that has it as closed", async () => {
+    const g = garden({ atMost: "private" });
+    const here = browser(g, HERE);
+    const set = (level: string) => here.call("/api/opening", { method: "POST", body: JSON.stringify({ level, origin: OUT, name: "Alice" }) });
+    const no = await set("internet");
+    expect([no.status, await no.json()]).toMatchObject([403, { code: "too-far" }]);
+    expect((await set("private")).status).toBe(200);
+    expect(await (await here.call("/api/opening")).json()).toMatchObject({ level: "private", atMost: "private" });
+    await g.db.run("UPDATE opening SET level = 'internet'");
+    expect(await g.opening.store.read()).toMatchObject({ level: "me" });
+  });
+
+  it("answers the private network's devices, and nobody else by the same address", async () => {
+    const g = garden({ atMost: "private" });
+    await g.opening.store.open("private", OUT, "Alice");
+    const from = async (forwarded?: string) => (await g.server.fetch(new Request(`${HERE}/auth/mode`, { headers: { host: new URL(OUT).host, ...(forwarded === undefined ? {} : { "x-forwarded-for": forwarded }) } }))).status;
+    for (const a of ["100.64.0.7", "192.168.1.20", "10.0.0.3", "172.20.1.1", "fd7a:115c:a1e0::5", "::ffff:100.100.1.1", "203.0.113.7, 100.64.0.7"]) expect([a, await from(a)]).toEqual([a, 200]);
+    for (const a of ["203.0.113.7", "100.64.0.7, 203.0.113.7", "100.128.0.1", "172.32.0.1", "2001:db8::1", "fd.example.org", "127.0.0.1", undefined]) expect([a, await from(a)]).toEqual([a, 403]);
+  });
+});
+
 describe("two apps at one name, each on its port", () => {
   // A device keeps one passkey for a name and a handle: the same handle in both would erase the first app's.
   it("the owner's passkeys have a handle and a title of their own in each", async () => {

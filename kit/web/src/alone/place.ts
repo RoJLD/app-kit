@@ -151,6 +151,7 @@ export async function place(c: PlaceContext, ask: PlaceAsk): Promise<void> {
   const now = readPlace(cfg);
   if (ask.rehearse && ask.what !== "cloudflare") throw new Refused("--rehearse is for cloudflare alone");
   if (ask.gone && (ask.what !== "here" || !ask.from || now.place !== "cloudflare")) throw new Refused("--gone goes with place here --from <copy>, for an app already deleted at Cloudflare");
+  if ((ask.what === "cloudflare" || ask.what === "server") && cfg.atMost !== "internet") throw new Refused(`this app is never opened to the internet, for what it keeps (kit.json open_at_most: ${cfg.atMost})`);
   switch (ask.what) {
     case undefined:
       say(now.place === "here" ? "lives on this computer (access says who reaches it)" : `lives on ${now.place === "server" ? "your server" : "Cloudflare"}, at ${now.origin}`);

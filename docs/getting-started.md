@@ -191,6 +191,9 @@ To let someone in, the app needs the sign-in first. The reference explains each 
 [who can reach the app](../kit/web/README.md) (`@hub/web-kit/opening`), accounts and passkeys (`@hub/web-kit/accounts`), and who
 may do what (`@hub/web-kit/access`).
 
+If the app keeps money, health or secrets, say so once, and nothing will open it to the internet: `"open_at_most": "private"` in
+`kit.json`, and `atMost: "private"` in `createOpening`.
+
 ## Notifications
 
 `pnpm push-keys` shows what is missing, and `pnpm push-keys --apply` makes the keys. The public one goes into `push.json`. The

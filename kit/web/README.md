@@ -1146,6 +1146,12 @@ buildServer({ routes: app, port, webRoot, admit: opening.admit });   // in place
 - **The kit opens no network door.** The server still listens on 127.0.0.1. The owner sets up what carries the address to
   it (`tailscale serve`, a tunnel); it must keep the `Host` it was asked and add the usual `X-Forwarded-For`. `private` and
   `internet` differ by what the owner sets up there: the app cannot see which it is, and asks the same of everybody.
+- **An app that keeps money, health or secrets is never opened to the internet** (0.78.0): `createOpening({ ...,
+  atMost: "private" })` in its server, and `"open_at_most": "private"` in its `kit.json`, which the command on the computer and
+  `place` read; `"me"` for an app that is never opened at all. The page and the command refuse to go further, and a store that
+  says otherwise is read as closed. What carries the address is not trusted either: a request that comes by it from no private
+  address (`X-Forwarded-For`), through Tailscale Funnel or a tunnel for instance, gets no answer. A proxy that hides its
+  visitors behind an address of its own is not seen.
 - **The owner's account takes the data already there**: its id is the one the app writes today (`localUser`, `"local"` by
   default; `kit.json` `alone.user` says the same to the command below). Opening for the first time asks their name.
 - **By Tailscale, one command** (0.57.0, ADR-2026-12-26-kit-phone-by-tailscale): `node tools/app.mjs access phone --name

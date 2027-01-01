@@ -9,7 +9,7 @@
 //   const server = buildServer({ routes: app, port, webRoot, admit: opening.admit });
 //   opening.userOf(c)                                       // the person of a request, after the guard
 //
-//   GET  /api/opening                        {level, origin, owner, people?}
+//   GET  /api/opening                        {level, origin, owner, atMost?, people?}
 //   POST /api/opening          {level, origin?, name?}      the owner; answers {level, origin, link?}
 //   POST /api/opening/people   {name} or {id}               the owner; an invitation's link
 //   POST /api/opening/people/remove  {id}                   the owner
@@ -19,8 +19,9 @@
 // A person comes by an invitation of the owner, never by themselves. Node or Workers: no Node import.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
+import { forwardedClient } from "../server/limit.ts";
 import type { SqlDb } from "../store/db.ts";
-import { LEVELS, OpeningRefused, openingStore, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
+import { LEVELS, OpeningRefused, openingStore, privateAddress, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
 
 export * from "./state.ts";
 
@@ -36,6 +37,7 @@ export const OPENING_TEXTS = {
   ownerStays: "Votre compte ne peut pas être retiré.",
   unknown: "Personne inconnue.",
   closed: "L'app est fermée : ouvrez-la d'abord.",
+  tooFar: "Cette app ne s'ouvre pas si loin : ce qu'elle garde doit rester sur vos propres appareils.",
 };
 export type OpeningTexts = typeof OPENING_TEXTS;
 
@@ -49,6 +51,11 @@ export interface OpeningOptions {
   cookie: string;
   /** Keeps the trace of sign-ins and refusals (accounts' SIGN_IN_TRACE_MIGRATION, the app's): off by default. */
   trace?: boolean;
+  /**
+   * The furthest this app may ever be opened (OpeningStoreOptions). Below "internet", a request that comes by the app's
+   * address from no private network is refused too, whatever the owner's proxy or tunnel lets through.
+   */
+  atMost?: Level;
   /** Tells the owner of an unusual number of refusals (accounts' SignInAlarm); needs the trace. */
   alarm?: SignInAlarm;
   /** @simplewebauthn/server. */
@@ -91,7 +98,10 @@ export function createOpening(options: OpeningOptions): Opening {
   const doorOf = (request: Request, state: OpeningState): string | null => {
     const host = hostOf(request);
     if (mine.has(host)) return CARRIED.some((h) => request.headers.has(h)) ? null : `http://${host}`;
-    return state.level !== "me" && state.origin && new URL(state.origin).host === host ? state.origin : null;
+    if (state.level === "me" || !state.origin || new URL(state.origin).host !== host) return null;
+    // The app cannot see what carries its address, a private network or the whole internet; it sees who comes by it.
+    if (store.atMost !== "internet" && !privateAddress(forwardedClient(request.headers.get("x-forwarded-for")) ?? "")) return null;
+    return state.origin;
   };
 
   // A sign-in is bound to its address: one for each the app answers at.
@@ -133,12 +143,12 @@ export function createOpening(options: OpeningOptions): Opening {
     return next();
   };
 
-  const wordOf: Record<OpeningRefusal, string> = { origin: say.origin, name: say.name, owner: say.owner, unknown: say.unknown, closed: say.closed };
+  const wordOf: Record<OpeningRefusal, string> = { origin: say.origin, name: say.name, owner: say.owner, unknown: say.unknown, closed: say.closed, "too-far": say.tooFar };
   const linkTo = (origin: string, key: string) => `${origin}/#key=${key}`;
 
   const routes = new Hono();
   routes.onError((e, c) => {
-    if (e instanceof OpeningRefused) return c.json({ error: wordOf[e.code], code: e.code }, e.code === "unknown" ? 404 : e.code === "closed" ? 409 : 400);
+    if (e instanceof OpeningRefused) return c.json({ error: wordOf[e.code], code: e.code }, e.code === "unknown" ? 404 : e.code === "closed" ? 409 : e.code === "too-far" ? 403 : 400);
     throw e;
   });
   const ownerOnly: MiddlewareHandler = async (c, next) => {
@@ -157,7 +167,7 @@ export function createOpening(options: OpeningOptions): Opening {
     const { level, origin } = await store.read();
     if (!user) return c.json({ level, origin, owner: false });
     const owner = user === store.localUser;
-    return c.json({ level, origin, owner, ...(owner ? { people: await store.people() } : {}) });
+    return c.json({ level, origin, owner, ...(store.atMost === "internet" ? {} : { atMost: store.atMost }), ...(owner ? { people: await store.people() } : {}) });
   });
 
   routes.post("/api/opening", ownerOnly, async (c) => {
