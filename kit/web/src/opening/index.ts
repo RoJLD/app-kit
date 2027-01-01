@@ -18,7 +18,7 @@
 //
 // A person comes by an invitation of the owner, never by themselves. Node or Workers: no Node import.
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { Accounts, jsonBody, passkeyAuth, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
+import { Accounts, jsonBody, passkeyAuth, type AccountsOptions, type KeptSaid, type PasskeyAuth, type SessionCare, type SignInAlarm, type SignInTexts, type WebAuthnLib } from "../accounts/index.ts";
 import { forwardedClient } from "../server/limit.ts";
 import type { SqlDb } from "../store/db.ts";
 import { LEVELS, OpeningRefused, openingStore, privateAddress, type Level, type OpeningRefusal, type OpeningState, type OpeningStore } from "./state.ts";
@@ -50,7 +50,9 @@ export interface OpeningOptions {
   /** The cookies' prefix, the app's own. */
   cookie: string;
   /** Keeps the trace of sign-ins and refusals (accounts' SIGN_IN_TRACE_MIGRATION, the app's): off by default. */
-  trace?: boolean;
+  trace?: AccountsOptions["trace"];
+  /** What the app says it keeps of people (accounts' KeptSaid). */
+  kept?: KeptSaid;
   /**
    * The furthest this app may ever be opened (OpeningStoreOptions). Below "internet", a request that comes by the app's
    * address from no private network is refused too, whatever the owner's proxy or tunnel lets through.
@@ -114,6 +116,7 @@ export function createOpening(options: OpeningOptions): Opening {
       // The address changed: the former one's sign-in goes.
       for (const known of doors.keys()) if (known.startsWith("https:")) doors.delete(known);
       const signIn = passkeyAuth(accounts, {
+        kept: options.kept,
         origin, name: options.name, cookie: options.cookie, lib: options.lib,
         // Nobody signs up alone: a code nobody has.
         invite: crypto.randomUUID(),

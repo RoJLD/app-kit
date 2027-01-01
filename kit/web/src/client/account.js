@@ -17,6 +17,10 @@ export const ACCOUNT_TEXT = {
   one: "Une seule clé : en ajouter une sur un autre appareil évite de perdre ce compte avec le téléphone.",
   sessions: "Appareils connectés", unknown: "Appareil inconnu", since: "depuis le {date}", here: "celui-ci",
   close: "Déconnecter", "close.done": "Appareil déconnecté.", others: "Déconnecter tous les autres", "others.done": "Autres appareils déconnectés.",
+  kept: "Ce que l'app garde", "kept.account": "Le nom du compte et la partie publique des clés d'accès, tant que le compte existe. Jamais l'empreinte, le visage ni le code de l'appareil.",
+  "kept.sessions": "Les appareils connectés, {days} jours au plus.", "kept.idle": "Les appareils connectés, {days} jours au plus ; sans visite pendant {idle} jours, l'appareil est déconnecté.",
+  "kept.trace": "Les connexions et les refus, {days} jours : l'heure et le type d'appareil, jamais l'adresse du réseau.",
+  "kept.copies": "Ce qui est effacé reste encore {days} jours dans les copies de sécurité.",
   events: "Activité récente", none: "Rien pour l'instant.", cancel: "Annuler", wait: "Un instant…",
   "on.sign-up": "compte créé", "on.sign-in": "connexion", "on.sign-out": "déconnexion", "on.sessions-closed": "autre appareil déconnecté",
   "on.passkey-added": "clé d'accès ajoutée", "on.passkey-removed": "clé d'accès retirée", "on.refused-sign-in": "connexion refusée",
@@ -49,13 +53,20 @@ export async function mountAccount(el, options = {}) {
   const t = (/** @type {string} */ k, /** @type {Record<string, unknown>} */ v = {}) => fill(words[k] ?? k, v);
   const day = (/** @type {string} */ iso) => new Date(iso).toLocaleDateString(locale);
   const hour = (/** @type {string} */ iso) => new Date(iso).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
-  const S = { me: /** @type {any} */ (null), sessions: /** @type {any[]} */ ([]), events: /** @type {any[]} */ ([]), asking: "", open: false, note: "", bad: false, working: false };
+  const S = { me: /** @type {any} */ (null), sessions: /** @type {any[]} */ ([]), events: /** @type {any[]} */ ([]), kept: /** @type {any} */ (null), asking: "", open: false, openKept: false, note: "", bad: false, working: false };
+
+  /** The sentences of what is kept; none when the server is from before they were said. */
+  const sentences = () => !S.kept ? [] : [
+    t("kept.account"), t(S.kept.idleDays ? "kept.idle" : "kept.sessions", { days: S.kept.sessionDays, idle: S.kept.idleDays }),
+    S.kept.traceDays && t("kept.trace", { days: S.kept.traceDays }), ...S.kept.more, S.kept.copyDays && t("kept.copies", { days: S.kept.copyDays }),
+  ].filter(Boolean);
 
   async function read() {
     try {
       S.me = await signIn.me();
       if (S.me?.mode !== "passkey") S.me = null;
       if (S.me) [S.sessions, S.events] = await Promise.all([signIn.sessions(), signIn.events()]);
+      if (S.me) S.kept ??= await signIn.kept().catch(() => null);
     } catch {
       S.me = null;
     }
@@ -102,6 +113,7 @@ export async function mountAccount(el, options = {}) {
       S.working ? h("p", { role: "status" }, t("wait")) : statusLine(S.note, S.bad),
       h("details", { open: S.open, on: { toggle: (/** @type {any} */ e) => { S.open = e.target.open; } } }, h("summary", {}, t("events")),
         S.events.length ? h("ul", {}, S.events.map((e) => h("li", {}, [hour(e.at), t(`on.${e.kind}`), e.device].filter(Boolean).join(" · ")))) : h("p", { class: "mute" }, t("none"))),
+      S.kept ? h("details", { open: S.openKept, on: { toggle: (/** @type {any} */ e) => { S.openKept = e.target.open; } } }, h("summary", {}, t("kept")), h("ul", {}, sentences().map((s) => h("li", {}, s)))) : "",
     );
   }
 

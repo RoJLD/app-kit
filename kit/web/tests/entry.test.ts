@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ACCESS_MIGRATION, createAccess } from "../src/access/index.ts";
-import { ACCOUNTS_MIGRATION } from "../src/accounts/index.ts";
+import { ACCOUNTS_MIGRATION, INVITATIONS_MIGRATION } from "../src/accounts/index.ts";
 import { asToday } from "../src/alone/entry.ts";
 import { ALERTS_MIGRATION } from "../src/alerts/index.ts";
 import { PUSH_MIGRATION } from "../src/push/index.ts";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 
-const SCHEMA = [ACCOUNTS_MIGRATION, ACCESS_MIGRATION, PUSH_MIGRATION, ALERTS_MIGRATION, "CREATE TABLE plays (author TEXT REFERENCES users (id), member TEXT REFERENCES memberships (id) ON DELETE SET NULL, title TEXT);"].join("\n");
+const SCHEMA = [ACCOUNTS_MIGRATION, INVITATIONS_MIGRATION, ACCESS_MIGRATION, PUSH_MIGRATION, ALERTS_MIGRATION, "CREATE TABLE plays (author TEXT REFERENCES users (id), member TEXT REFERENCES memberships (id) ON DELETE SET NULL, title TEXT);"].join("\n");
 let work: string;
 beforeEach(() => { work = mkdtempSync(join(tmpdir(), "entry-")); });
 afterEach(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -48,6 +48,24 @@ describe("who gets in after a copy came back", () => {
     expect(all(copy, "SELECT title FROM plays ORDER BY 1")).toEqual(["Written by Ann", "Written by Eve"]);
     // The app still names Eve, so the name stays; there is no way in behind it.
     expect(all(copy, "SELECT id FROM users ORDER BY 1")).toEqual(["ann", "bo", "eve", "new"]);
+  });
+
+  it("brings back no invitation that served since", () => {
+    const invitation = (id: string) => `INSERT INTO invitations VALUES ('${id}', '${id}', NULL, '2026', '2099', NULL);`;
+    const copy = store("copy.db", user("ann"), invitation("served"), invitation("waiting"));
+    asToday(copy, store("today.db", user("ann"), invitation("waiting"), invitation("new")));
+    expect(all(copy, "SELECT label FROM invitations ORDER BY 1")).toEqual(["new", "waiting"]);
+    asToday(copy, null); // nobody can say which served
+    expect(all(copy, "SELECT label FROM invitations")).toEqual([]);
+  });
+
+  it("leaves out who was erased, with no way in where the app still names them", () => {
+    const copy = store("copy.db", ...["ann", "bo", "eve"].map(user), member("e", "troupe", "eve", "organiser"), "INSERT INTO plays VALUES ('eve', 'e', 'Written by Eve');",
+      "INSERT INTO credentials (id, user_id, public_key, counter, created_at) VALUES ('eve-key', 'eve', 'k', 0, '2026');");
+    expect(asToday(copy, null, ["bo", "eve"])).toBe(false);
+    expect(all(copy, "SELECT id FROM users ORDER BY 1")).toEqual(["ann", "eve"]);
+    expect(all(copy, "SELECT id FROM credentials")).toEqual([]);
+    expect(all(copy, MEMBERS)).toEqual(["e - member"]);
   });
 
   it("takes two members who exchanged their accounts", () => {

@@ -337,6 +337,35 @@ describe("who gets in, after a copy came back", () => {
     expect(ids(cfg().store, "auth_sessions", "token_hash")).toEqual([]);
     expect(says()).toContain("taken off since");
   });
+
+  it("leaves out somebody erased, who does not come back with an older copy, even once the store is lost", async () => {
+    await run("access", "private", "--at", AT, "--name", "Alice", "--apply");
+    for (const who of ["bo", "cy"]) person(cfg().store, who);
+    await run("copy");
+    const old = join(cfg().copies, copiesOf(cfg())[0]!);
+    sql(cfg().store, "DELETE FROM users WHERE id = 'bo'");
+    await run("copy");
+    expect(readFileSync(join(cfg().copies, "copies.json"), "utf8")).toContain('"bo"');
+    rmSync(cfg().store);
+    expect(await run("restore", old, "--apply")).toBe(0);
+    expect(ids(cfg().store, "users", "id")).not.toContain("bo");
+    expect(ids(cfg().store, "credentials", "id")).toEqual(["cy-lost", "cy-phone"]);
+  });
+
+  it("does not take for erased whoever came after the copy that was put back", async () => {
+    await run("access", "private", "--at", AT, "--name", "Alice", "--apply");
+    await run("copy");
+    const before = join(cfg().copies, copiesOf(cfg())[0]!);
+    person(cfg().store, "bo");
+    await run("copy");
+    const after = join(cfg().copies, copiesOf(cfg())[0]!);
+    rmSync(cfg().store);
+    await run("restore", before, "--apply");
+    await run("copy");
+    rmSync(cfg().store);
+    await run("restore", after, "--apply");
+    expect(ids(cfg().store, "users", "id")).toContain("bo");
+  });
 });
 
 describe("coming back with a copy of one's own", () => {

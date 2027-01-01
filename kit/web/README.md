@@ -1060,6 +1060,16 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   member's (`mayActFor(caller, memberId)`).
 - **`attach(token, userId)`** gives an account the member's place when they sign in with their link in hand: their history
   stays, the link ends. A second organiser joins so: added, invited by their link, signed in, then `setRole`.
+- **What is kept of people** (0.81.0). Three pieces:
+  - the trace lasts as long as the app says: `trace: { days: 30 }`, 1 to 365, 90 with `true`;
+  - the account panel says what is kept and how long, under « Ce que l'app garde », from what the app really does. The app adds
+    what the sign-in cannot know: `kept: { copyDays: 14, more: ["Les repas et leurs photos, jusqu'à leur suppression."] }` in
+    `passkeyAuth` or `createOpening`. `GET /auth/kept` (`signIn.kept()`) answers somebody signed out too. It states facts; it is
+    no legal notice;
+  - an account erased does not come back with an older copy (`node tools/app.mjs restore`), even when the store is lost: each copy notes, in
+    `copies.json`, the ids gone since the one before, nothing else of them. Somebody erased after the last copy, on a store
+    lost before the next, does come back: the command says so. Only the account and what hangs on it by a foreign key
+    with `ON DELETE CASCADE` goes: give the app's own tables one. Nor does an invitation that served come back.
 - **The care of the sessions** (0.80.0), off by default: add `SESSION_CARE_MIGRATION`, then `new Accounts(db, { care: {} })` or
   `createOpening({ ..., care: {} })`. Three things:
   - a session nobody used for 14 days ends (`idleDays`), before its 30 days;
