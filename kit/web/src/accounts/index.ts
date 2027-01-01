@@ -94,7 +94,7 @@ export const TRACE_REFUSALS = 500;
 
 export type EventKind =
   | "sign-up" | "sign-in" | "sign-out" | "sessions-closed" | "passkey-added" | "passkey-removed"
-  | "refused-sign-in" | "refused-invite" | "refused-origin";
+  | "refused-sign-in" | "refused-invite" | "refused-origin" | "refused-too-many";
 
 export interface SignInEvent {
   at: string;

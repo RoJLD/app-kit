@@ -22,7 +22,7 @@ const web = mkdtempSync(join(tmpdir(), "web-kit-opening-"));
 writeFileSync(join(web, "index.html"), "<!doctype html><title>Garden</title>");
 afterAll(() => rmSync(web, { recursive: true, force: true }));
 
-function garden(more: Partial<OpeningOptions> = {}) {
+function garden(more: Partial<OpeningOptions> = {}, limited = false) {
   const raw = openSqlite(":memory:");
   raw.exec(ACCOUNTS_MIGRATION + SIGN_IN_TRACE_MIGRATION + OPENING_MIGRATION + "CREATE TABLE notes (user_id TEXT NOT NULL, text TEXT NOT NULL);");
   const db = sqliteDb(raw);
@@ -38,7 +38,7 @@ function garden(more: Partial<OpeningOptions> = {}) {
     await db.run("INSERT INTO notes VALUES (?, ?)", [(await opening.userOf(c))!, ((await c.req.json()) as { text: string }).text]);
     return c.body(null, 204);
   });
-  const server = buildServer({ routes: app, port: PORT, webRoot: web, admit: opening.admit, authLimit: false });
+  const server = buildServer({ routes: app, port: PORT, webRoot: web, admit: opening.admit, authLimit: limited && { onBlocked: () => opening.accounts.note("refused-too-many") } });
   return { db, clock, opening, server };
 }
 type Garden = ReturnType<typeof garden>;
@@ -272,6 +272,18 @@ it("shows its owner who came in and what was refused, when it keeps the trace", 
   expect(events[0]).toMatchObject({ kind: "refused-invite", userId: null });
   expect(events[1]).toMatchObject({ kind: "sign-in" });
   expect((await read(bo)).status).toBe(403);
+});
+
+it("notes once that somebody was stopped after too many tries, as its guide says", async () => {
+  const g = garden({ trace: true }, true);
+  await g.opening.store.open("private", OUT, "Alice");
+  const stranger = browser(g, OUT);
+  const tries = [];
+  for (let i = 0; i < 23; i++) tries.push((await stranger.call("/auth/key", { method: "POST", body: '{"key":"guess"}' })).status);
+  expect([tries.slice(0, 20).every((s) => s === 401), tries.slice(20)]).toEqual([true, [429, 429, 429]]);
+  const kinds = (await g.opening.accounts.events()).map((e) => e.kind);
+  expect(kinds.filter((k) => k === "refused-too-many")).toHaveLength(1);
+  expect(kinds[0]).toBe("refused-too-many");
 });
 
 describe("two apps at one name, each on its port", () => {

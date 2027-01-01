@@ -14,10 +14,10 @@ import { certificateFolder, doorPort } from "../alone/certificate.ts";
 import { bodyMaxFrom, TOO_LARGE, withinBody } from "./body.ts";
 import { openDoor } from "./door.ts";
 import { setHsts, setSecurityHeaders, type HeaderOptions } from "./headers.ts";
-import { rateLimit, type RateLimitOptions } from "./limit.ts";
+import { rateLimit, REFUSALS, type RateLimitOptions } from "./limit.ts";
 import { FOREIGN_WRITE, writeAllowed } from "./writes.ts";
 
-export { clientAddress, clientBlock, isLoopback, peerAddress, rateLimit, type RateLimitOptions } from "./limit.ts";
+export { clientAddress, clientBlock, isLoopback, peerAddress, rateLimit, REFUSALS, type RateLimitOptions } from "./limit.ts";
 export { FOREIGN_WRITE, writeAllowed } from "./writes.ts";
 export { BODY_MAX, TOO_LARGE } from "./body.ts";
 
@@ -53,7 +53,8 @@ export interface ServerOptions<E extends Env = Env, S extends Schema = Schema, B
   spaFallback?: boolean;
   /**
    * The rate limit on the sign-in routes, /auth/* (./limit.ts): 20 writes a minute per client by default, the client
-   * read loopback-aware; options to change it, false for none (an app that limits them itself).
+   * read loopback-aware, and 30 refusals an hour (REFUSALS; `refusals: false` for none); options to change it, false for
+   * none (an app that limits them itself).
    */
   authLimit?: RateLimitOptions | false;
   /** The largest body a request may have, in bytes (BODY_MAX, 32 MiB, by default); a larger one is answered 413. */
@@ -124,7 +125,7 @@ export function buildServer<E extends Env, S extends Schema, B extends string>(o
     if (https && !/:\d+$/.test(c.req.header("host") ?? "")) setHsts(c.res.headers);
   });
   // The sign-in routes are rate limited per client (a guess at a code or a flood of challenges stops at 429).
-  if (authLimit) root.use("/auth/*", rateLimit(authLimit));
+  if (authLimit) root.use("/auth/*", rateLimit({ refusals: REFUSALS, ...authLimit }));
   root.use("/manifest.webmanifest", async (c, next) => {
     await next();
     c.header("Content-Type", "application/manifest+json; charset=utf-8");

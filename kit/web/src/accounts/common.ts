@@ -271,7 +271,10 @@ export function commonAccount(accounts: Accounts, signIn: PasskeyAuth, options: 
     if (purpose === "join" && !userId) return c.json({ error: say.signedOut }, 401);
     const displayName = purpose === "sign-up" ? shortText(b.displayName) : null;
     if (displayName === undefined) return c.json({ error: say.name, field: "displayName" }, 400);
-    if (purpose === "sign-up" && !(await signIn.admits(b.invite))) return c.json({ error: say.invite, field: "invite" }, 403);
+    if (purpose === "sign-up" && !(await signIn.admits(b.invite))) {
+      await accounts.note("refused-invite");
+      return c.json({ error: say.invite, field: "invite" }, 403);
+    }
 
     const trip = { state: lib.generateRandomState(), nonce: lib.generateRandomNonce(), verifier: lib.generateRandomCodeVerifier() };
     let url: URL;

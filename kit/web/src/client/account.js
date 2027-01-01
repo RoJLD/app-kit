@@ -21,6 +21,7 @@ export const ACCOUNT_TEXT = {
   "on.sign-up": "compte créé", "on.sign-in": "connexion", "on.sign-out": "déconnexion", "on.sessions-closed": "autre appareil déconnecté",
   "on.passkey-added": "clé d'accès ajoutée", "on.passkey-removed": "clé d'accès retirée", "on.refused-sign-in": "connexion refusée",
   "on.refused-invite": "invitation refusée", "on.refused-origin": "demande d'un autre site refusée",
+  "on.refused-too-many": "trop d'essais : bloqué un moment",
 };
 
 /** The same, for an app whose page says « passkey »: `text: SAYS_PASSKEY`. @type {Record<string, string>} */

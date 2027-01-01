@@ -9,6 +9,8 @@
 // read there: a proxy that is not Cloudflare's passes on whatever the visitor wrote in it. No entry: the bucket
 // `loopback`. A peer that is not the loopback is taken as it is, its headers ignored.
 // On Workers (no peer), CF-Connecting-IP, which Cloudflare sets.
+// A second count, slower, is of the refusals (`refusals`): who is refused again and again waits out the hour, though each
+// minute stays under the first limit.
 // An IPv6 address counts with its /64 (clientBlock): a home or a phone is given at least that many, and changes at will.
 import type { Context, MiddlewareHandler } from "hono";
 
@@ -23,9 +25,23 @@ export interface RateLimitOptions {
   key?: (c: Context) => string;
   /** The clients remembered at most (10 000): past it, the ended windows go, then the oldest. */
   maxKeys?: number;
+  /**
+   * The refusals (401, 403) a client may get in one longer window, `{ max, windowMs }`, one hour by default; past them it
+   * is answered 429 until that window ends. None by default here; buildServer gives REFUSALS to the sign-in routes.
+   */
+  refusals?: { max: number; windowMs?: number } | false;
+  /**
+   * Called when a client is stopped, once a window however much it insists: to keep a trace
+   * (`() => accounts.note("refused-too-many")`) or to tell the owner. What it throws changes nothing to the answer.
+   */
+  onBlocked?: (c: Context) => unknown;
   /** The clock (tests). */
   now?: () => number;
 }
+
+/** The refusals of the sign-in routes, per client: 30 an hour, far above what a person mistypes. */
+export const REFUSALS = { max: 30, windowMs: 60 * 60_000 } as const;
+const REFUSED = new Set([401, 403]);
 
 const WRITES = ["POST", "PUT", "PATCH", "DELETE"];
 // An address as a proxy writes it: IPv4, IPv6 (with an IPv4 tail), nothing else and nothing long.
@@ -80,47 +96,86 @@ export function clientBlock(address: string): string {
 interface Bucket {
   count: number;
   reset: number;
+  /** Whether onBlocked was called in this window. */
+  said: boolean;
 }
 
-/** The middleware: counts each client's requests in a fixed window and answers 429 past `max`. */
-export function rateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
-  const { windowMs = 60_000, max = 20, methods = WRITES, key = (c) => clientBlock(clientAddress(c)), maxKeys = 10_000, now = Date.now } = options;
-  if (!(windowMs > 0) || !(max >= 1)) throw new Error("rateLimit: windowMs and max must be positive");
-  const counted = methods === "all" ? null : new Set(methods.map((m) => m.toUpperCase()));
-  const buckets = new Map<string, Bucket>();
-
-  const forget = (t: number) => {
-    for (const [k, b] of buckets) if (b.reset <= t) buckets.delete(k);
-    for (const k of buckets.keys()) {
-      if (buckets.size < maxKeys) break;
-      buckets.delete(k);
+/** Counts by client in fixed windows, `maxKeys` clients at most: past it, the ended windows go, then the oldest. */
+class Windows {
+  readonly max: number;
+  readonly #windowMs: number;
+  readonly #maxKeys: number;
+  readonly #buckets = new Map<string, Bucket>();
+  constructor(max: number, windowMs: number, maxKeys: number) {
+    if (!(windowMs > 0) || !(max >= 1)) throw new Error("rateLimit: windowMs and max must be positive");
+    this.max = max;
+    this.#windowMs = windowMs;
+    this.#maxKeys = maxKeys;
+  }
+  /** The client's window under way, or none. */
+  at(k: string, t: number): Bucket | undefined {
+    const b = this.#buckets.get(k);
+    return b && b.reset > t ? b : undefined;
+  }
+  /** Counts one more. */
+  add(k: string, t: number): Bucket {
+    let b = this.at(k, t);
+    if (!b) {
+      if (!this.#buckets.has(k) && this.#buckets.size >= this.#maxKeys) this.#forget(t);
+      b = { count: 0, reset: t + this.#windowMs, said: false };
+      this.#buckets.delete(k);
+      this.#buckets.set(k, b);
     }
+    b.count++;
+    return b;
+  }
+  #forget(t: number): void {
+    for (const [k, b] of this.#buckets) if (b.reset <= t) this.#buckets.delete(k);
+    for (const k of this.#buckets.keys()) {
+      if (this.#buckets.size < this.#maxKeys) break;
+      this.#buckets.delete(k);
+    }
+  }
+}
+
+/** The middleware: counts each client's requests in a fixed window and answers 429 past `max`, or past its refusals. */
+export function rateLimit(options: RateLimitOptions = {}): MiddlewareHandler {
+  const { windowMs = 60_000, max = 20, methods = WRITES, key = (c) => clientBlock(clientAddress(c)), maxKeys = 10_000, refusals, onBlocked, now = Date.now } = options;
+  const requests = new Windows(max, windowMs, maxKeys);
+  const refused = refusals ? new Windows(refusals.max, refusals.windowMs ?? REFUSALS.windowMs, maxKeys) : null;
+  const counted = methods === "all" ? null : new Set(methods.map((m) => m.toUpperCase()));
+  const secondsTo = (b: Bucket, t: number) => Math.max(1, Math.ceil((b.reset - t) / 1000));
+
+  const stop = async (c: Context, b: Bucket, limit: number, t: number): Promise<Response> => {
+    if (!b.said) {
+      b.said = true;
+      try {
+        await onBlocked?.(c);
+      } catch {
+        // A trace that cannot be written never lets the client through.
+      }
+    }
+    const resetSec = secondsTo(b, t);
+    const res = c.json({ error: "too many requests", retryAfter: resetSec }, 429);
+    res.headers.set("Retry-After", String(resetSec));
+    res.headers.set("RateLimit-Limit", String(limit));
+    res.headers.set("RateLimit-Remaining", "0");
+    res.headers.set("RateLimit-Reset", String(resetSec));
+    return res;
   };
 
   return async (c, next) => {
     if (counted && !counted.has(c.req.method)) return next();
     const t = now();
     const k = key(c);
-    let b = buckets.get(k);
-    if (!b || b.reset <= t) {
-      if (!b && buckets.size >= maxKeys) forget(t);
-      b = { count: 0, reset: t + windowMs };
-      buckets.delete(k);
-      buckets.set(k, b);
-    }
-    b.count++;
-    const resetSec = Math.max(1, Math.ceil((b.reset - t) / 1000));
-    if (b.count > max) {
-      const res = c.json({ error: "too many requests", retryAfter: resetSec }, 429);
-      res.headers.set("Retry-After", String(resetSec));
-      res.headers.set("RateLimit-Limit", String(max));
-      res.headers.set("RateLimit-Remaining", "0");
-      res.headers.set("RateLimit-Reset", String(resetSec));
-      return res;
-    }
+    const held = refused?.at(k, t);
+    if (refused && held && held.count >= refused.max) return stop(c, held, refused.max, t);
+    const b = requests.add(k, t);
+    if (b.count > max) return stop(c, b, max, t);
     await next();
+    if (refused && REFUSED.has(c.res.status)) refused.add(k, now());
     c.res.headers.set("RateLimit-Limit", String(max));
     c.res.headers.set("RateLimit-Remaining", String(max - b.count));
-    c.res.headers.set("RateLimit-Reset", String(resetSec));
+    c.res.headers.set("RateLimit-Reset", String(secondsTo(b, t)));
   };
 }

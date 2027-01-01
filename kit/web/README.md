@@ -977,6 +977,18 @@ its version raised. An app with a table of its own (Theatre) keeps it, or copies
 `RateLimit-Remaining` and `RateLimit-Reset`. A page reading its session (GET) is not counted. `authLimit: { max: 5 }`
 changes it, `authLimit: false` removes it (an app that limits its sign-in itself).
 
+Since 0.76.0 a client refused 30 times (401, 403) within an hour is stopped until that hour ends, so a patient guess at an
+invitation code gets 30 tries an hour and no longer 1,200. `authLimit: { refusals: { max: 10 } }` changes it,
+`refusals: false` removes it; a `rateLimit()` an app mounts itself has none unless it asks. `onBlocked` is called once a
+window for a client that is stopped. To see it in the trace of sign-ins:
+
+```ts
+buildServer({ routes: app, port, webRoot, admit: opening.admit,
+  authLimit: { onBlocked: () => opening.accounts.note("refused-too-many") } });
+```
+
+On routes of the app's own:
+
 ```ts
 import { rateLimit } from "@hub/web-kit/server/limit";
 routes.use("/api/invite/*", rateLimit({ max: 5, windowMs: 10 * 60_000, methods: "all" }));
@@ -1044,8 +1056,8 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   `ACCOUNTS_MIGRATION`, then `new Accounts(db, { trace: true })` (or `createOpening({ trace: true })`). It notes a kind, a
   time, the account when it is known and the family of the device, never an address, a name or a code; 90 days, and the
   last 500 refusals. `GET /auth/events` gives a person their own; `accounts.events()` gives the app's owner all of them, for
-  a page only the owner sees (`GET /api/opening/events` with the opening setting). Not noted: a 429, and a write that
-  `buildServer` refused before the sign-in saw it.
+  a page only the owner sees (`GET /api/opening/events` with the opening setting). A 429 is noted when the app asks (`onBlocked`,
+  « The sign-in rate limit »); a write that `buildServer` refused before the sign-in saw it is not.
 - **On the page** (0.28.0, ADR-2026-12-25-kit-account-panel): `mountAccount("#account")` from `/kit/account.js` draws the
   passkeys with « Retirer », the devices signed in with « Déconnecter » and the last events; it answers `{ refresh }`, for the page that
   has just added a passkey. Nothing shows to somebody signed out or offline. Its words say neither « tu » nor « vous »
