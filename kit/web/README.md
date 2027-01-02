@@ -1096,6 +1096,28 @@ app.use("/api/troupes/:id/members/*", access.guard({ user: signIn.currentUser, s
   `new Accounts(db, { localUser: "local" })`, so that row is not taken for the first account. An app that
   has an `invitations` table already: `new Invitations(db, { table: "sign_up_codes" })`, and the same name in its migration. The first account invites, or whoever `mayInvite(userId)` says. The accounts
   already made do not change. An app with the opening setting has invitations of its own (below) and needs none of this.
+- **A lost account: the recovery code** (0.84.0), off by default. Somebody whose passkeys are all lost comes back with a code they noted on
+  paper. What an app connects:
+  1. the migration: `RECOVERY_MIGRATION`, after `ACCOUNTS_MIGRATION` and `SESSION_CARE_MIGRATION`;
+  2. `new Accounts(db, { ..., care: { tell }, recovery: true })`, or `createOpening({ ..., care: { tell }, recovery: true })`. It needs `care`: `tell`
+     is then called with `kind: "recovered"` too, to send by every way the person has;
+  3. at sign-up, the code: `const { recovery } = await signIn.register(...); if (recovery) await showRecoveryCode("#code", recovery);` (from
+     `/kit/account.js`). It is given there alone: a page that does not show it loses it. An account from before has none until its person draws one
+     in the account panel, which shows the rest by itself;
+  4. on the sign-in page: `mountRecover("#lost", { done: () => location.reload() })`. It also takes the link of the command below (`#rescue=`);
+  5. **before erasing an account, or taking somebody off**: `const no = await signIn.unsure(c, { forGood: true }); if (no) return no;` in place of
+     `unsure(c)`. Without it, a stolen code could erase the account at once. An act that gives another way into the account (a common account of the
+     app's own, a link to sign in) asks `signIn.held(c)`.
+
+  The code serves once: it makes a passkey, ends every open session and is replaced by another, shown once. For seven days (`recovery: { holdDays }`) the
+  passkey and sessions it gave, and any passkey made from them, can neither erase the account, take a passkey off, nor sign out the others
+  (403, `code: "held"`, `until`). Meanwhile a passkey from before signs in as ever, sees « Ce n'est pas moi » in the panel, and puts out whoever came in, with
+  the code they were shown (`signIn.undoRecovery()`). So whoever still holds an old passkey **and** can unlock its device wins over the code: a
+  phone stolen with its screen code can only be taken off after the seven days. `signIn.me()` answers `recovery: { drawnAt, until, entered }`, for a banner of the app's own.
+  Nothing stops whoever came in from reading, and a device they subscribed to the notifications stays subscribed: the app shows those.
+  **The code lost too**: whoever holds the computer the app runs on draws a link of one hour, one use, held the same way: `node tools/app.mjs rescue` lists
+  the accounts, `rescue <name or id> [--at https://<address>] --apply` gives the link. An app that runs elsewhere, or has no such command, writes its own with
+  `drawRescue(db, userId)` and the address `<origin>/#rescue=<code>`. Never offer it on a page.
 - **A lost device**: an organiser calls `releaseAccount(space, memberId)`, then draws a personal link; the person signs up
   again and finds their place and history. A second passkey (`register()` while signed in) avoids it: from the device they
   still have, `signIn.removePasskey(id)` (0.22.0; `id` from `me().passkeys`) takes the lost one's off and signs the account

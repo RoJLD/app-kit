@@ -22,7 +22,11 @@
 //   GET  /auth/invitations                              with `invitations`: {may, invitations?}, who may invite sees them
 //   POST /auth/invitations         {name}                a code for one person, once, seven days: {code, invitation}
 //   POST /auth/invitations/withdraw {id}
-//   GET  /auth/me                                        {mode, user, passkeys}; 401 signed out
+//   POST /auth/recovery                                 with `recovery`: a new code to note, in place of the former: {code}
+//   POST /auth/recover/options  {code}                   every passkey lost: the code opens the making of another
+//   POST /auth/recover/verify   {code, response, deviceLabel?}   {user, recovery, until}: signed in, a new code, held until
+//   POST /auth/recover/undo                              « this was not me »: what the code let in is put out: {recovery}
+//   GET  /auth/me                                        {mode, user, passkeys, recovery?}; 401 signed out
 //   GET  /auth/mode                                      {mode, invite}: whether a new account needs a code
 //
 // The app gives the WebAuthn library, so an app with no sign-in installs none. No Node import: Workers too.
@@ -34,9 +38,11 @@ import { deviceLabel as deviceOf } from "../client/passkey.js";
 import type { SqlDb } from "../store/db.ts";
 import type { Invitations } from "./invitations.ts";
 import { randomToken, sha256, toB64url } from "./random.ts";
+import { codeWrites, HOLD_DAYS, newRecoveryCode, recoveryHash } from "./recovery.ts";
 
 export { randomToken, sha256 } from "./random.ts";
 export * from "./invitations.ts";
+export { drawRescue, HOLD_DAYS, newRecoveryCode, RECOVERY_MIGRATION, RESCUE_MINUTES } from "./recovery.ts";
 
 /** The accounts' tables: the app's migration. Radar's sessions are in `sessions` (AccountsOptions.sessions). */
 export const ACCOUNTS_MIGRATION = `-- Accounts (@hub/web-kit/accounts): the people who sign in with a passkey. A session's token is never stored, only its
@@ -120,7 +126,8 @@ export const FRESH_MINUTES = 5;
 /** What is told of a new way into an account. */
 export interface NewWay {
   userId: string;
-  kind: "sign-in" | "passkey-added";
+  /** "recovered": entered with the recovery code. Everybody the person can be told by should hear of that one. */
+  kind: "sign-in" | "passkey-added" | "recovered";
   /** The family of the device (« Android »), or null. */
   device: string | null;
 }
@@ -130,7 +137,7 @@ export interface SessionCare {
   idleDays?: number;
   /** How long a check by passkey is good before a serious act: FRESH_MINUTES by default. */
   freshMinutes?: number;
-  /** Told when an account is entered from a device it never came from, or gets one more passkey. The app sends it to that person. */
+  /** Told when an account is entered from a device it never came from or with its recovery code, or gets one more passkey. The app sends it to that person. */
   tell?: (way: NewWay) => unknown;
 }
 
@@ -142,6 +149,7 @@ export const ALARM_REFUSALS = 20;
 
 export type EventKind =
   | "sign-up" | "sign-in" | "sign-out" | "sessions-closed" | "passkey-added" | "passkey-removed"
+  | "recovered" | "recovery-drawn" | "recovery-undone" | "refused-recovery"
   | "refused-sign-in" | "refused-invite" | "refused-origin" | "refused-too-many"
   | "alarm";
 
@@ -185,8 +193,21 @@ export interface Challenge {
   challenge: string;
   kind: "register" | "login";
   userId: string | null;
-  /** The name of the account to make; null when the passkey is one more for an account that exists. */
+  /** The name of the account to make; null when the passkey is one more for an account that exists; RECOVERS when a code asked it. */
   displayName: string | null;
+}
+
+/** In a challenge, in the place of a name: no account has an empty one. */
+const RECOVERS = "";
+
+/** What a person is shown of their recovery. */
+export interface RecoveryState {
+  /** When their code was drawn; null when they have none. */
+  drawnAt: string | null;
+  /** This session came in by a code: until when it may neither erase nor take a passkey off. */
+  until: string | null;
+  /** Somebody else came in by the code, and can still be put out: when, and until when they are held. */
+  entered: { at: string; until: string } | null;
 }
 
 interface PasskeyRow {
@@ -227,6 +248,11 @@ export interface AccountsOptions {
   localUser?: string;
   /** Ends the sessions nobody uses, asks the passkey again before a serious act, tells of a new device (SESSION_CARE_MIGRATION): off by default. */
   care?: SessionCare;
+  /**
+   * The way back in when every passkey is lost (RECOVERY_MIGRATION, ./recovery.ts): off by default. Needs `care`, whose `tell`
+   * says it to the person. `holdDays`: how long what came in by a code is held, HOLD_DAYS with `true`.
+   */
+  recovery?: boolean | { holdDays: number };
 }
 
 export interface SignInAlarm {
@@ -262,6 +288,8 @@ export class Accounts {
   private readonly alarm: SignInAlarm | undefined;
   private readonly localUser: string;
   readonly care: SessionCare | undefined;
+  /** The days a recovery is held; null when the app has none. */
+  readonly holdDays: number | null;
 
   constructor(db: SqlDb, options: AccountsOptions = {}) {
     this.db = db;
@@ -274,6 +302,9 @@ export class Accounts {
     this.localUser = options.localUser ?? "";
     this.care = options.care;
     if (this.care && !((this.care.idleDays ?? IDLE_DAYS) > 0 && (this.care.freshMinutes ?? FRESH_MINUTES) > 0)) throw new Error("Accounts: care's idleDays and freshMinutes are above 0");
+    this.holdDays = !options.recovery ? null : options.recovery === true ? HOLD_DAYS : options.recovery.holdDays;
+    if (this.holdDays !== null && !(this.holdDays >= 1)) throw new Error("Accounts: a recovery is held 1 day at least");
+    if (this.holdDays !== null && !this.care) throw new Error("Accounts: recovery needs care, which tells the person and asks their passkey again");
     if (this.alarm && !this.trace) throw new Error("Accounts: the alarm counts what the trace keeps: trace: true");
     if (this.alarm && !((this.alarm.max ?? ALARM_REFUSALS) >= 1 && (this.alarm.max ?? ALARM_REFUSALS) <= TRACE_REFUSALS)) throw new Error(`Accounts: the alarm's max is from 1 to ${TRACE_REFUSALS}, what the trace keeps`);
   }
@@ -335,8 +366,82 @@ export class Accounts {
         sql: `INSERT INTO credentials (id, user_id, public_key, counter, transports, device_label, created_at) SELECT ?, ?, ?, ?, ?, ?, ?${asked === null ? "" : ` WHERE EXISTS (SELECT 1 FROM ${this.sessions} WHERE token_hash = ? AND user_id = ? AND expires_at > ?)`}`,
         params: [p.id, p.userId, p.publicKey, p.counter, JSON.stringify(p.transports), p.deviceLabel, this.iso(), ...(asked === null ? [] : [asked, p.userId, this.iso()])],
       },
+      // One more passkey made by somebody a code let in is held as they are.
+      ...(asked === null || this.holdDays === null ? [] : [{
+        sql: "INSERT INTO auth_holds (id, user_id, since, until) SELECT k.id, h.user_id, h.since, h.until FROM auth_holds h JOIN credentials k ON k.user_id = h.user_id WHERE h.id = ? AND h.until > ? AND k.id = ?",
+        params: [asked, this.iso(), p.id],
+      }]),
     ]);
-    return changes.at(-1) === 1;
+    return changes[newName === null ? 0 : 1] === 1;
+  }
+
+  /** A new code for the person, in place of theirs: shown once, its hash alone is kept. */
+  async drawRecovery(userId: string): Promise<string> {
+    const code = newRecoveryCode();
+    await this.db.batch(codeWrites(userId, (await recoveryHash(code))!, this.iso()));
+    return code;
+  }
+
+  /** The account a code opens, or null; nothing is used up. */
+  async recoveryOf(code: unknown): Promise<string | null> {
+    const hash = this.holdDays === null ? null : await recoveryHash(code);
+    if (!hash) return null;
+    return (await this.db.first<{ user_id: string }>("SELECT user_id FROM auth_recovery WHERE code_hash = ? AND (expires_at IS NULL OR expires_at > ?)", [hash, this.iso()]))?.user_id ?? null;
+  }
+
+  /**
+   * Uses a code up: the new passkey is kept and held, every session of the account ends, and another code takes its place, all in
+   * one write that the code itself decides; so of two uses at once one alone passes. Null when it no longer opened anything.
+   */
+  async recover(code: unknown, p: Omit<Passkey, "createdAt" | "lastUsedAt">): Promise<{ token: string; recovery: string; until: string } | null> {
+    const hash = await recoveryHash(code);
+    if (!hash || this.holdDays === null) return null;
+    const next = newRecoveryCode(), token = randomToken(), session = await sha256(token);
+    const now = this.iso(), until = this.iso(this.holdDays * 86_400_000);
+    const made = "EXISTS (SELECT 1 FROM credentials WHERE id = ? AND user_id = ?)", mine = [p.id, p.userId];
+    const [kept] = await this.db.batch([
+      {
+        sql: `INSERT INTO credentials (id, user_id, public_key, counter, transports, device_label, created_at) SELECT ?, ?, ?, ?, ?, ?, ?
+              WHERE EXISTS (SELECT 1 FROM auth_recovery WHERE code_hash = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?))`,
+        params: [p.id, p.userId, p.publicKey, p.counter, JSON.stringify(p.transports), p.deviceLabel, now, hash, p.userId, now],
+      },
+      { sql: `DELETE FROM ${this.sessions} WHERE user_id = ? AND ${made}`, params: [p.userId, ...mine] },
+      { sql: `INSERT INTO ${this.sessions} (token_hash, user_id, created_at, expires_at) SELECT ?, ?, ?, ? WHERE ${made}`, params: [session, p.userId, now, this.iso(SESSION_DAYS * 86_400_000), ...mine] },
+      { sql: `INSERT INTO auth_session_care (token_hash, user_id, seen_at, checked_at) SELECT ?, ?, ?, ? WHERE ${made}`, params: [session, p.userId, now, now, ...mine] },
+      ...[p.id, session].map((id) => ({ sql: `INSERT INTO auth_holds (id, user_id, since, until) SELECT ?, ?, ?, ? WHERE ${made}`, params: [id, p.userId, now, until, ...mine] })),
+      ...codeWrites(p.userId, (await recoveryHash(next))!, now, made, mine),
+    ]);
+    return kept === 1 ? { token, recovery: next, until } : null;
+  }
+
+  /** Until when this session is held, as one a recovery code let in; null for any other. */
+  async heldUntil(token: string | undefined): Promise<string | null> {
+    if (this.holdDays === null || !token) return null;
+    return (await this.db.first<{ until: string }>("SELECT until FROM auth_holds WHERE id = ? AND until > ?", [await sha256(token), this.iso()]))?.until ?? null;
+  }
+
+  async recoveryState(userId: string, token: string | undefined): Promise<RecoveryState> {
+    const until = await this.heldUntil(token);
+    const code = await this.db.first<{ created_at: string }>("SELECT created_at FROM auth_recovery WHERE user_id = ? AND expires_at IS NULL", [userId]);
+    const entered = until ? null : await this.db.first<{ at: string; until: string }>("SELECT since AS at, until FROM auth_holds WHERE user_id = ? AND until > ? AND id IN (SELECT id FROM credentials WHERE user_id = ?) ORDER BY since DESC LIMIT 1", [userId, this.iso(), userId]);
+    return { drawnAt: code?.created_at ?? null, until, entered };
+  }
+
+  /**
+   * Puts out whoever a code let in: the passkeys it gave, every session but the caller's, and the code they were shown. Answers
+   * another code for the person; null when nobody is held, or when the caller is the one who is: the check is in the write itself.
+   */
+  async undoRecovery(userId: string, token: string): Promise<string | null> {
+    if (this.holdDays === null) return null;
+    const code = newRecoveryCode(), mine = await sha256(token), now = this.iso();
+    const may = "EXISTS (SELECT 1 FROM auth_holds WHERE user_id = ? AND until > ?) AND NOT EXISTS (SELECT 1 FROM auth_holds WHERE id = ? AND until > ?)", asked = [userId, now, mine, now];
+    const changes = await this.db.batch([
+      ...codeWrites(userId, (await recoveryHash(code))!, now, may, asked),
+      { sql: `DELETE FROM ${this.sessions} WHERE user_id = ? AND token_hash <> ? AND ${may}`, params: [userId, mine, ...asked] },
+      { sql: `DELETE FROM credentials WHERE user_id = ? AND id IN (SELECT id FROM auth_holds WHERE user_id = ? AND until > ?) AND ${may}`, params: [userId, userId, now, ...asked] },
+      { sql: "DELETE FROM auth_holds WHERE user_id = ? AND until > ? AND NOT EXISTS (SELECT 1 FROM auth_holds WHERE id = ? AND until > ?)", params: [userId, now, mine, now] },
+    ]);
+    return changes[1] === 1 ? code : null;
   }
 
   async passkey(id: string): Promise<Passkey | null> {
@@ -363,6 +468,10 @@ export class Accounts {
         sql: `DELETE FROM ${this.sessions} WHERE user_id = ? AND token_hash <> ? AND NOT EXISTS (SELECT 1 FROM credentials WHERE id = ?)`,
         params: [userId, sessionToken ? await sha256(sessionToken) : "", id],
       },
+      // A passkey that came by a code goes with the code its holder was shown, however long ago it was.
+      ...(this.holdDays === null ? [] : [
+        { sql: "DELETE FROM auth_recovery WHERE user_id = ? AND EXISTS (SELECT 1 FROM auth_holds WHERE id = ? AND user_id = ?) AND NOT EXISTS (SELECT 1 FROM credentials WHERE id = ?)", params: [userId, id, userId, id] },
+      ]),
     ]);
     return gone === 1;
   }
@@ -384,6 +493,7 @@ export class Accounts {
       },
     ]);
     if (opened !== 1) return null;
+    if (this.holdDays !== null && passkeyId !== undefined) await this.holdAs(token, passkeyId);
     if (this.care) {
       await this.db.batch([
         { sql: `DELETE FROM auth_session_care WHERE token_hash NOT IN (SELECT token_hash FROM ${this.sessions})`, params: [] },
@@ -391,6 +501,12 @@ export class Accounts {
       ]);
     }
     return token;
+  }
+
+  /** Holds a session as the passkey that opened or checked it is, when that one came by a recovery code. */
+  async holdAs(token: string, passkeyId: string): Promise<void> {
+    if (this.holdDays === null) return;
+    await this.db.run("INSERT INTO auth_holds (id, user_id, since, until) SELECT ?, user_id, since, until FROM auth_holds WHERE id = ? AND until > ? ON CONFLICT (id) DO UPDATE SET until = max(until, excluded.until)", [await sha256(token), passkeyId, this.iso()]);
   }
 
   /** Notes that the session's person was just checked by their passkey. */
@@ -506,6 +622,13 @@ export class Accounts {
           ]
         : []),
       { sql: "DELETE FROM auth_challenges WHERE expires_at < ?", params: [this.iso()] },
+      ...(this.holdDays === null
+        ? []
+        : [
+            { sql: "DELETE FROM auth_recovery WHERE expires_at <= ?", params: [this.iso()] },
+            // A passkey's row stays as long as it: it says the passkey came by a code.
+            { sql: `DELETE FROM auth_holds WHERE id NOT IN (SELECT id FROM credentials) AND id NOT IN (SELECT token_hash FROM ${this.sessions})`, params: [] },
+          ]),
     ]);
     this.#tidied = this.now().getTime();
   }
@@ -516,8 +639,8 @@ export class Accounts {
   }
 
   /** What this piece keeps of somebody, and how long, in days; null for what the app does not keep. */
-  kept(): { sessionDays: number; idleDays: number | null; traceDays: number | null } {
-    return { sessionDays: SESSION_DAYS, idleDays: this.care ? (this.care.idleDays ?? IDLE_DAYS) : null, traceDays: this.trace ? this.traceDays : null };
+  kept(): { sessionDays: number; idleDays: number | null; traceDays: number | null; recovery?: true } {
+    return { sessionDays: SESSION_DAYS, idleDays: this.care ? (this.care.idleDays ?? IDLE_DAYS) : null, traceDays: this.trace ? this.traceDays : null, ...(this.holdDays === null ? {} : { recovery: true as const }) };
   }
 
   /** The last events, the newest first: a person's, or everybody's and the refusals for the app's owner. None without the trace. */
@@ -568,6 +691,9 @@ export const SIGN_IN_TEXTS = {
   recheck: "Confirmez que c'est vous, avec votre clé d'accès.",
   mayNotInvite: "Seule la personne qui tient l'app peut inviter.",
   unknownInvitation: "Cette invitation n'existe plus.",
+  recovery: "Ce code de secours n'est pas le bon, ou il a déjà servi.",
+  held: "Ce compte vient d'être retrouvé avec son code de secours : pour protéger la personne à qui il est, cela reste bloqué pendant {days} jours.",
+  nobodyHeld: "Personne n'est entré avec le code de secours ces derniers jours.",
   signUpEnded: "Cette inscription a expiré : recommencez.",
   signInEnded: "Cette connexion a expiré : recommencez.",
   unchecked: "La clé d'accès n'a pas pu être vérifiée.",
@@ -635,10 +761,18 @@ export interface PasskeyAuth {
    * Before a serious act (take everything out, erase, change who gets in): null to go on, or the answer to give, which the page's
    * `signIn.sure()` turns into a check by passkey. Always null without `care`, over http (this computer alone), and for an
    * account that has no passkey yet.
+   *
+   * `forGood`: an act nobody can take back, or that gives another way in (erase the account, take somebody off). It is then also refused,
+   * `code: "held"`, to whoever came in by a recovery code less than HOLD_DAYS ago. With `recovery`, an app that erases an account must say it.
    */
-  unsure(c: Context): Promise<Response | null>;
-  /** Opens the session of a person already checked. `isNew`: their account was just made, so onNewUser is called first. */
-  enter(c: Context, userId: string, options?: { isNew?: boolean }): Promise<void>;
+  unsure(c: Context, act?: { forGood?: boolean }): Promise<Response | null>;
+  /** The refusal of `forGood` alone, with no passkey asked: for an act that gives another way into the account. Null for everybody else. */
+  held(c: Context): Promise<Response | null>;
+  /**
+   * Opens the session of a person already checked. `isNew`: their account was just made, so onNewUser is called first. `sure`: what let
+   * them in is as good as their passkey (a key of one use), so one that replaces a lost one can be made at once.
+   */
+  enter(c: Context, userId: string, options?: { isNew?: boolean; sure?: boolean }): Promise<void>;
 }
 
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -703,7 +837,13 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
       // On Node there is none, and none is needed.
     }
   };
-  const unsure: PasskeyAuth["unsure"] = async (c) => {
+  const held: PasskeyAuth["held"] = async (c) => {
+    const until = await accounts.heldUntil(getCookie(c, SESSION));
+    return until ? c.json({ error: say.held.replace("{days}", String(accounts.holdDays)), code: "held", until }, 403) : null;
+  };
+  const unsure: PasskeyAuth["unsure"] = async (c, { forGood = false } = {}) => {
+    const no = forGood ? await held(c) : null;
+    if (no) return no;
     if (!accounts.care || !secure || (await accounts.freshlyChecked(getCookie(c, SESSION)))) return null;
     const userId = await currentUser(c);
     if (userId && !(await accounts.passkeysOf(userId)).length) return null;
@@ -739,10 +879,10 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   // With no account yet, the shared code alone, or `firstFree`, let them come this far.
   const takesIn: PasskeyAuth["takesIn"] = async (userId) => !invitations || (await invitations.use(userId)) || (Boolean(cfg.invite) && (await accounts.count()) === 0) || (await freeNow());
   const mayInvite = async (userId: string) => (cfg.mayInvite ? cfg.mayInvite(userId) : (await accounts.firstUser()) === userId);
-  const enter: PasskeyAuth["enter"] = async (c, userId, { isNew = false } = {}) => {
+  const enter: PasskeyAuth["enter"] = async (c, userId, { isNew = false, sure = isNew } = {}) => {
     if (isNew) await cfg.onNewUser?.(userId);
     const token = await accounts.openSession(userId);
-    if (isNew && accounts.care) await accounts.checked(token);
+    if (sure && accounts.care) await accounts.checked(token);
     await giveSession(c, userId, isNew ? "sign-up" : "sign-in", token);
   };
   const userOut = async (id: string) => ({ id, displayName: await accounts.displayName(id) });
@@ -757,6 +897,24 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     await next();
     c.res.headers.set("Cache-Control", "no-store");
   });
+
+  /** What the device is asked to make a passkey from. */
+  const creation = async (userId: string, name: string, existing: Passkey[]) => {
+    return lib.generateRegistrationOptions({
+      rpName: cfg.name,
+      rpID,
+      // Apps on one machine share its name (https://<name>:<port>), and a device keeps one passkey for a name and a
+      // user's handle: with the same handle, « local », a second app's passkey would erase the first's. So the handle
+      // is of the app too, and so is the name the device lists it under.
+      userName: `${name} (${cfg.name})`,
+      userDisplayName: name,
+      userID: new TextEncoder().encode(await sha256(`${cfg.cookie}:${userId}`)),
+      attestationType: "none",
+      // The passkey is the only proof asked, so the device checks its person; the verification below requires it too.
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      excludeCredentials: existing.map((p) => ({ id: p.id, transports: p.transports as never })),
+    });
+  };
 
   routes.post("/auth/register/options", async (c) => {
     const signedIn = await currentUser(c);
@@ -774,23 +932,20 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     if (!name) return c.json({ error: say.name, field: "displayName" }, 400);
     const userId = signedIn ?? held ?? newUserId();
     const existing = signedIn ? await accounts.passkeysOf(signedIn) : [];
-    const options = await lib.generateRegistrationOptions({
-      rpName: cfg.name,
-      rpID,
-      // Apps on one machine share its name (https://<name>:<port>), and a device keeps one passkey for a name and a
-      // user's handle: with the same handle, « local », a second app's passkey would erase the first's. So the handle
-      // is of the app too, and so is the name the device lists it under.
-      userName: `${name} (${cfg.name})`,
-      userDisplayName: name,
-      userID: new TextEncoder().encode(await sha256(`${cfg.cookie}:${userId}`)),
-      attestationType: "none",
-      // The passkey is the only proof asked, so the device checks its person; the verification below requires it too.
-      authenticatorSelection: { residentKey: "required", userVerification: "required" },
-      excludeCredentials: existing.map((p) => ({ id: p.id, transports: p.transports as never })),
-    });
+    const options = await creation(userId, name, existing);
     await putChallenge(c, { challenge: options.challenge, kind: "register", userId, displayName: signedIn ? null : name });
     return c.json(options);
   });
+
+  /** The passkey a device just made, checked; null when it is not one for this challenge and this page. */
+  const attested = async (response: unknown, challenge: string) => {
+    const result = await lib
+      .verifyRegistrationResponse({ response: response as never, expectedChallenge: challenge, expectedOrigin: cfg.origin, expectedRPID: rpID, requireUserVerification: true })
+      .catch(() => null);
+    if (!result?.verified || !result.registrationInfo) return null;
+    const { credential } = result.registrationInfo;
+    return { id: credential.id, publicKey: toB64url(credential.publicKey), counter: credential.counter, transports: (credential.transports ?? []) as string[] };
+  };
 
   routes.post("/auth/register/verify", async (c) => {
     const b = await jsonBody(c);
@@ -800,19 +955,16 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     const ch = await takeChallenge(c, "register");
     if (!ch?.userId) return c.json({ error: say.signUpEnded }, 400);
     // One more passkey is for the account that asked it, still signed in.
-    if (ch.displayName === null && (await currentUser(c)) !== ch.userId) return c.json({ error: say.signUpEnded }, 400);
-    const result = await lib
-      .verifyRegistrationResponse({ response: b.response as never, expectedChallenge: ch.challenge, expectedOrigin: cfg.origin, expectedRPID: rpID, requireUserVerification: true })
-      .catch(() => null);
-    if (!result?.verified || !result.registrationInfo) return c.json({ error: say.unchecked }, 400);
-    const { credential } = result.registrationInfo;
+    if (ch.displayName === RECOVERS || (ch.displayName === null && (await currentUser(c)) !== ch.userId)) return c.json({ error: say.signUpEnded }, 400);
+    const credential = await attested(b.response, ch.challenge);
+    if (!credential) return c.json({ error: say.unchecked }, 400);
     if (await accounts.passkey(credential.id)) return c.json({ error: say.known }, 409);
     if (ch.displayName !== null && !(await takesIn(ch.userId))) {
       await note(c, "refused-invite");
       return c.json({ error: say.invite, field: "invite" }, 400);
     }
     const added = await accounts.addPasskey(
-      { id: credential.id, userId: ch.userId, publicKey: toB64url(credential.publicKey), counter: credential.counter, transports: credential.transports ?? [], deviceLabel },
+      { ...credential, userId: ch.userId, deviceLabel },
       ch.displayName,
       ch.displayName === null ? (getCookie(c, SESSION) ?? "") : undefined,
     );
@@ -824,7 +976,10 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
       if (accounts.care) await accounts.checked(getCookie(c, SESSION)!);
       tellOf(c, { userId: ch.userId, kind: "passkey-added", device: deviceFrom(c) });
     }
-    return c.json({ user: await userOut(ch.userId) }, 201);
+    // The code to note comes with the account's first passkey; its page shows it then, and never again.
+    const first = async () => ch.displayName !== null || ((await accounts.passkeysOf(ch.userId!)).length === 1 && !(await accounts.recoveryState(ch.userId!, undefined)).drawnAt);
+    const code = accounts.holdDays !== null && (await first()) ? { recovery: await accounts.drawRecovery(ch.userId) } : {};
+    return c.json({ user: await userOut(ch.userId), ...code }, 201);
   });
 
   /** The passkey that answered a challenge, or null with the account it names when there is one. */
@@ -866,8 +1021,61 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
         return c.json({ error: say.unchecked }, 401);
       }
       await accounts.usePasskey(pk.id, counter);
+      await accounts.holdAs(getCookie(c, SESSION)!, pk.id);
       await accounts.checked(getCookie(c, SESSION)!);
       return c.json({ checked: true });
+    });
+  }
+
+  if (accounts.holdDays !== null) {
+    routes.post("/auth/recovery", async (c) => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      const no = await unsure(c);
+      if (no) return no;
+      const code = await accounts.drawRecovery(userId);
+      await note(c, "recovery-drawn", userId);
+      return c.json({ code }, 201);
+    });
+
+    const noSuchCode = async (c: Context) => {
+      await note(c, "refused-recovery");
+      return c.json({ error: say.recovery, field: "code" }, 403);
+    };
+    routes.post("/auth/recover/options", async (c) => {
+      const userId = await accounts.recoveryOf((await jsonBody(c))?.code);
+      const name = userId && (await accounts.displayName(userId));
+      if (!userId || !name) return noSuchCode(c);
+      const options = await creation(userId, name, await accounts.passkeysOf(userId));
+      await putChallenge(c, { challenge: options.challenge, kind: "register", userId, displayName: RECOVERS });
+      return c.json(options);
+    });
+    routes.post("/auth/recover/verify", async (c) => {
+      const b = await jsonBody(c);
+      if (!b) return c.json({ error: say.body, field: "body" }, 400);
+      const deviceLabel = shortText(b.deviceLabel);
+      if (deviceLabel === undefined) return c.json({ error: say.device, field: "deviceLabel" }, 400);
+      const ch = await takeChallenge(c, "register");
+      if (!ch?.userId || ch.displayName !== RECOVERS) return c.json({ error: say.signUpEnded }, 400);
+      if ((await accounts.recoveryOf(b.code)) !== ch.userId) return noSuchCode(c);
+      const credential = await attested(b.response, ch.challenge);
+      if (!credential) return c.json({ error: say.unchecked }, 400);
+      if (await accounts.passkey(credential.id)) return c.json({ error: say.known }, 409);
+      const back = await accounts.recover(b.code, { ...credential, userId: ch.userId, deviceLabel });
+      if (!back) return noSuchCode(c);
+      await giveSession(c, ch.userId, "recovered", back.token);
+      tellOf(c, { userId: ch.userId, kind: "recovered", device: deviceFrom(c) });
+      return c.json({ user: await userOut(ch.userId), recovery: back.recovery, until: back.until }, 201);
+    });
+    routes.post("/auth/recover/undo", async (c) => {
+      const userId = await currentUser(c);
+      if (!userId) return c.json({ error: say.signedOut }, 401);
+      const no = await unsure(c, { forGood: true });
+      if (no) return no;
+      const recovery = await accounts.undoRecovery(userId, getCookie(c, SESSION)!);
+      if (!recovery) return c.json({ error: say.nobodyHeld }, 409);
+      await note(c, "recovery-undone", userId);
+      return c.json({ recovery });
     });
   }
 
@@ -905,7 +1113,7 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   routes.post("/auth/passkeys/remove", async (c) => {
     const userId = await currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
-    const no = await unsure(c);
+    const no = await unsure(c, { forGood: true });
     if (no) return no;
     const id = (await jsonBody(c))?.id;
     const found = (await accounts.passkeysOf(userId)).filter((p) => shownId(p) === id);
@@ -926,6 +1134,9 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   routes.post("/auth/logout/others", async (c) => {
     const userId = await currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
+    // Held, one does not sign out the devices that could put them out.
+    const no = await held(c);
+    if (no) return no;
     const ended = await accounts.closeOtherSessions(userId, getCookie(c, SESSION));
     if (ended) await note(c, "sessions-closed", userId);
     return c.json({ ended });
@@ -940,6 +1151,8 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
   routes.post("/auth/sessions/close", async (c) => {
     const userId = await currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
+    const no = await held(c);
+    if (no) return no;
     const id = (await jsonBody(c))?.id;
     if (typeof id !== "string" || !(await accounts.closeSessionOf(userId, id))) return c.json({ error: say.unknownSession }, 404);
     await note(c, "sessions-closed", userId);
@@ -989,10 +1202,10 @@ export function passkeyAuth(accounts: Accounts, cfg: PasskeyConfig): PasskeyAuth
     const userId = await currentUser(c);
     if (!userId) return c.json({ mode: "passkey", user: null }, 401);
     const passkeys = (await accounts.passkeysOf(userId)).map((p) => ({ id: shownId(p), deviceLabel: p.deviceLabel, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt }));
-    return c.json({ mode: "passkey", user: await userOut(userId), passkeys });
+    return c.json({ mode: "passkey", user: await userOut(userId), passkeys, ...(accounts.holdDays === null ? {} : { recovery: await accounts.recoveryState(userId, getCookie(c, SESSION)) }) });
   });
 
   routes.get("/auth/mode", async (c) => c.json({ mode: "passkey", invite: Boolean(cfg.invite || (invitations && !(await freeNow()))) }));
 
-  return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, takesIn, unsure, enter };
+  return { routes, origin: cfg.origin, currentUser, sameOrigin, forget, cookieName, texts: say, newUserId, admits, takesIn, unsure, held, enter };
 }
