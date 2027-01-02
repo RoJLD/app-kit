@@ -13,6 +13,7 @@ import { execFile, type Exec } from "../src/ai/node.ts";
 import { OPENING_MIGRATION, openingStore } from "../src/opening/state.ts";
 import { openSqlite, sqliteDb } from "../src/store/sqlite-node.ts";
 import { hereOf, readConfig, readLink } from "../src/alone/config.ts";
+import { dataRoot } from "../src/feeds/index.ts";
 import { closeCopies, copiesOf, copyFolder, copyStore, dailyCopy, folderCopiesOf, putBack, putFolderBack } from "../src/alone/copies.ts";
 import { runAlone, type AloneOptions } from "../src/alone/index.ts";
 import { fetchKit, layKit, readKit } from "../src/alone/kit.ts";
@@ -517,6 +518,39 @@ describe("link and unlink", () => {
     expect(says()).toContain("not linked to a hub");
   });
 
+  it("keeps the hub's common folder while linked, and the person's own choice over it, linked or not", async () => {
+    const theirs = join(work, "common"), mine = join(work, "mine");
+    for (const d of [theirs, mine]) mkdirSync(d);
+    const common = async (...args: string[]) => { lines.length = 0; expect(await run("common", ...args)).toBe(0); return says(); };
+    expect(await common()).toContain("collects by itself");
+    expect(dataRoot({}, root)).toBeNull();
+
+    hubConfig["data.root"] = theirs;
+    await run("link", "--hub", hub(), "--apply");
+    expect(dataRoot({}, root)).toBe(theirs); // the hub could not open it: still there
+    expect(dataRoot({ HUB_DATA: mine }, root)).toBe(mine); // what the hub says at a launch is newer
+    expect(await common()).toContain("the hub's");
+
+    expect(await common(mine)).toContain("--apply does it");
+    expect(dataRoot({}, root)).toBe(theirs);
+    expect(await common(mine, "--apply")).toContain("your choice");
+    expect(dataRoot({ HUB_DATA: theirs }, root)).toBe(mine);
+    expect(readLink(root)).toEqual({ hub: hub() });
+    lines.length = 0;
+    await run("status");
+    expect(says()).toContain(`common folder: ${mine}`);
+    await run("unlink", "--apply");
+    expect(readLink(root)).toBeNull();
+    expect(dataRoot({}, root)).toBe(mine);
+
+    await common("none", "--apply");
+    expect(dataRoot({ HUB_DATA: theirs }, root)).toBeNull();
+    await common("hub", "--apply");
+    expect(dataRoot({}, root)).toBeNull();
+    expect(existsSync(join(root, "data", "alone.json"))).toBe(false);
+    for (const wrong of ["mine", join(work, "nowhere"), join(root, "kit.json")]) expect(await run("common", wrong, "--apply")).toBe(2);
+  });
+
   it("asks the hub to stop what the hub started, and opens it by the hub again after an update", async () => {
     await run("link", "--hub", hub(), "--apply");
     const alone = createServer((_q, r) => r.end('{"ok":true,"app":"garden"}'));
@@ -984,21 +1018,23 @@ describe("access: who can reach the app, from this computer", () => {
 
   describe("phone: by Tailscale", () => {
     // Tailscale as its command line answers (1.106), its private network alone.
-    let ts: { state: string; suffix: string; certs: string[] | null; ip: string; serve: Record<string, unknown>; asked: string[]; there: boolean; stuck: boolean };
+    let ts: { state: string; suffix: string; certs: string[] | null; ip: string; serve: Record<string, unknown>; asked: string[]; there: boolean; stuck: boolean; peers: Record<string, unknown>; answers: string[] };
+    const PHONE = { OS: "iOS", UserID: 7, TailscaleIPs: ["100.64.0.9"] };
     const NAME = "pc.tail1234.ts.net";
     const mine = () => ({ TCP: { [port]: { HTTPS: true } }, Web: { [`${NAME}:${port}`]: { Handlers: { "/": { Proxy: `http://127.0.0.1:${port}` } } } } });
     const byDoor = () => ({ TCP: { [port]: { TCPForward: `127.0.0.1:${doorPort(port)}`, ProxyProtocol: 1 } } });
     const asked = (word: string) => ts.asked.filter((a) => a.startsWith(word) && !a.endsWith("--json"));
     beforeEach(() => {
-      ts = { state: "Running", suffix: "tail1234.ts.net", certs: [NAME], ip: "100.64.0.1", serve: {}, asked: [], there: true, stuck: false };
+      ts = { state: "Running", suffix: "tail1234.ts.net", certs: [NAME], ip: "100.64.0.1", serve: {}, asked: [], there: true, stuck: false, peers: { a: PHONE }, answers: ["100.64.0.9"] };
       options.exec = async (command, args, o) => {
         if (!/tailscale/i.test(command)) return exec(command, args, o);
         const said = (code: number, out = "", err = "") => ({ code, out, err, timedOut: false });
         if (!ts.there || command !== "tailscale") return said(-1, "", "ENOENT");
         const line = args.join(" ");
         ts.asked.push(line);
-        if (line === "status --json") return said(0, JSON.stringify({ BackendState: ts.state, MagicDNSSuffix: ts.suffix, CertDomains: ts.certs, Self: { TailscaleIPs: [ts.ip] } }));
+        if (line === "status --json") return said(0, JSON.stringify({ BackendState: ts.state, MagicDNSSuffix: ts.suffix, CertDomains: ts.certs, Self: { UserID: 7, TailscaleIPs: [ts.ip] }, Peer: ts.peers }));
         if (line === "serve status --json") return said(0, JSON.stringify(ts.serve));
+        if (args[0] === "ping") return said(args[1] === "--tsmp" && ts.answers.includes(args.at(-1)!) ? 0 : 1);
         if (ts.stuck) return said(1, "", "error: not now");
         if (line === `serve --bg --yes --https=${port} http://127.0.0.1:${port}`) ts.serve = mine();
         else if (line === `serve --bg --yes --tcp=${port} --proxy-protocol=1 tcp://127.0.0.1:${doorPort(port)}`) ts.serve = byDoor();
@@ -1036,6 +1072,29 @@ describe("access: who can reach the app, from this computer", () => {
       expect(await run("access", "me", "--apply")).toBe(0);
       expect(ts.serve).toEqual({});
       expect(asked("funnel")).toEqual([]);
+    });
+
+    it("draws no code for a phone that does not answer, says what to do there, and draws it once it does", async () => {
+      const ask = async () => {
+        lines.length = 0;
+        expect(await run("access", "phone", "--name", "Alice", "--apply")).toBe(0);
+        return says();
+      };
+      ts.answers = [];
+      const silent = await ask();
+      expect(silent).not.toContain("█");
+      expect(silent).toContain("open Tailscale, turn it off then on");
+      expect(await store((s) => s.useKey(keyIn(silent)))).toBe("local"); // the link stays, for another device
+      // Somebody else's phone, a shared one or a computer that answers is not the owner's phone.
+      ts.peers = { a: { ...PHONE, UserID: 8 }, b: { ...PHONE, ShareeNode: true }, c: { ...PHONE, OS: "linux" }, d: { OS: "android", UserID: 7, TailscaleIPs: null } };
+      ts.answers = ["100.64.0.9"];
+      const none = await ask();
+      expect(none).not.toContain("█");
+      expect(none).toContain("has no phone of yours");
+      // One phone of two is enough.
+      ts.peers = { a: PHONE, b: { OS: "android", UserID: 7, TailscaleIPs: ["100.64.0.10"] } };
+      ts.answers = ["100.64.0.10"];
+      expect(await ask()).toContain("█");
     });
 
     it("names the gesture that is missing, and changes nothing", async () => {

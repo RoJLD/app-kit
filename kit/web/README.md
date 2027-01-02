@@ -1223,6 +1223,8 @@ buildServer({ routes: app, port, webRoot, admit: opening.admit });   // in place
   <you> --apply`, or `hub.ps1 phone <app> on -Apply`. The address is `https://<machine>.<network>.ts.net:<the app's port>`,
   for the private network alone (`tailscale serve`, never `funnel`). It needs Tailscale signed in on both devices and
   « Enable HTTPS » once; it says which is missing. Run it again for another device: a new way in.
+  Since 0.85.0 it asks your phones through the private network before it draws the QR code: when none answers, it draws none and says
+  what to do on the phone, where the page would have stayed black. The link is still written, for another device.
 - **On a Headscale network** (up to 0.29, whose server gives no certificate), the same command, by an https door of the
   app's own: a name whose DNS record is this computer's private address (`100.…`) and its certificate, put as `tls.crt`
   (the whole chain) and `tls.key` in `~/.brain/private-network` (or `BRAIN_TLS_DIR`), one pair for every app. Only your account
@@ -1329,7 +1331,9 @@ got.items;      // key -> { by: "etl" | "own", value }
 got.fallback;   // null, or { why, detail, keys }: show it, or a silent ETL goes unseen
 ```
 
-- **The common folder** is where `HUB_DATA` says (a full path). Not set: the app collects itself (`no-root`).
+- **The common folder** is where `HUB_DATA` says (a full path). Not set: the app collects itself (`no-root`). Since 0.85.0 a linked
+  app keeps the hub's folder, even when the hub could not open it, and `node tools/app.mjs common <folder>|none --apply` is the
+  person's own choice, which wins whoever opens the app; `common hub` takes it back.
 - **The files**: `<root>/etl/shared/open/<topic>.json` and `.../shared/personal/<topic>.json`, one format
   (`contracts/schemas/feed-1.schema.json`, its examples in `contracts/fixtures/feeds/`), so an app in another language reads
   them too. Each is written whole, and readable by its owner alone.
@@ -1428,7 +1432,8 @@ The app declares its port and its store in `kit.json`: `"alone": { "port": 8830,
 | `uninstall` | (0.38.0) the plan; `--apply` takes the folder, the icons and the line in Windows' list of apps off, and keeps the data in the brain's `app-data-kept/<app>/`: installed again, `restore <that folder>` gives it back. `--erase-data <app>` erases the data and its copies too. `--erase-everywhere <app>` (0.50.0, ADR-2026-12-27-erase-everywhere) erases as well every other copy of it on this computer, the hub's daily backups included, and lists what is left elsewhere, with what to do there; the list stays in the brain's `app-erased/`. What could not be erased, or is behind a link, is named, and « erased » is not said of it (0.52.3). Refused when the folder holds work of yours (a change, a commit never sent) |
 | `link --hub <folder>` | the plan; `--apply` declares this folder to the hub (`hub.ps1 config`), which then leaves its updates to this command. Refused when the hub opens the app from another folder, whose data is its own, or has no machine file for this computer yet: the refusal names the file to write |
 | `unlink` | the plan; `--apply` takes the folder off the hub |
-| `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access phone [--name <you>]` (0.57.0): the plan; `--apply` opens it to your own devices by Tailscale, which carries the address, and prints your way in with a QR code. `access me --apply` closes it at once, and takes back what `phone` had carried. `access key`: another way in for the owner |
+| `common` | the folder where the app reads what the others publish, and who chose it (0.85.0). `common <folder>`, `common none`, or `common hub` for the hub's again: the plan; `--apply` keeps it for this copy |
+| `access` | who can reach the app, and the people let in (0.24.0). `access private --at https://<name> [--name <you>]` or `access internet …`: the plan; `--apply` opens it and gives the owner's way in. `access phone [--name <you>]` (0.57.0): the plan; `--apply` opens it to your own devices by Tailscale, which carries the address, and prints your way in, with a QR code when a phone of yours answers. `access me --apply` closes it at once, and takes back what `phone` had carried. `access key`: another way in for the owner |
 
 Neither `link` nor `unlink` moves the data. Copies are kept 14 days, the newest always. Only the store is copied, but
 for the folders of `data/` the app names in `"beside": ["photos"]` (0.74.0): they are copied before an update, the last copy alone

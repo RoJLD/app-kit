@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { commonFolder } from "../alone/common.ts";
 
 /** The format this kit writes and the newest it reads. */
 export const FEED_VERSION = 1;
@@ -69,9 +70,12 @@ const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
 const isInstant = (v: unknown): v is string => typeof v === "string" && UTC.test(v) && !Number.isNaN(Date.parse(v));
 
-/** The common folder, where `HUB_DATA` says; null when it is not set. */
-export function dataRoot(env: Record<string, string | undefined> = process.env): string | null {
-  const root = env.HUB_DATA?.trim();
+/**
+ * The common folder: the person's choice for this copy of the app (`node tools/app.mjs common`), else where `HUB_DATA` says,
+ * else the linked hub's, when the app was opened without it (../alone/common.ts). null: there is none. `app` is the app's folder.
+ */
+export function dataRoot(env: Record<string, string | undefined> = process.env, app: string = process.cwd()): string | null {
+  const root = commonFolder(app, env.HUB_DATA?.trim());
   if (!root) return null;
   if (!isAbsolute(root)) throw new Error("HUB_DATA must be a full path");
   return root;
