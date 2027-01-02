@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The person's answers on the exchanges between their apps, format 1",
+  "description": "<brain's folder>/app-links.json, one per account of a computer. An exchange that is not here with allowed true is refused; so is everything when the file is damaged, of a newer format, or answers one exchange twice.",
+  "type": "object",
+  "required": ["v", "folder", "links"],
+  "properties": {
+    "v": { "const": 1 },
+    "folder": { "type": ["string", "null"], "description": "The full path of the folder every allowed exchange goes through; null before the first yes." },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "topic", "allowed", "at"],
+        "properties": {
+          "from": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The id of the app that gives." },
+          "to": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The id of the app that reads." },
+          "topic": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$" },
+          "allowed": { "type": "boolean" },
+          "at": { "type": "string", "description": "When the person answered, ISO 8601 in UTC." }
+        }
+      }
+    }
+  }
+}
