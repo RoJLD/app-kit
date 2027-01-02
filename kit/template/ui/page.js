@@ -46,6 +46,7 @@
 
   var text = hubui.text = Object.assign({
     pageLoading: "Chargement…",
+    pageNoData: "Pas encore de donnée.",
     pageSample: "Exemple",
     pageWireframe: "Maquette : lignes d'exemple, aucune action ne s'exécute.",
     pageWireframeDone: "Maquette : rien n'a été lancé.",
@@ -401,6 +402,12 @@
           ["columns", "sorts", "filters", "id", "search", "empty", "stack"].forEach(function (k) { if (raw[k] !== undefined) o[k] = raw[k]; });
           entry.handle = hubui.table(body, list, o);
           entry.handle.notes.forEach(function (n) { notes.push("panel " + p.name + ": " + n); });
+        } else if (p.kind === "chart" && p.source && !list.length) {
+          // Its axes alone would read as a value: « 0,000000 € ». Said instead, until rows come.
+          if (entry.handle && entry.handle.destroy) entry.handle.destroy();
+          entry.handle = null;
+          while (body.firstChild) body.removeChild(body.firstChild);
+          body.appendChild(pgNode("p", "mute ui-page-empty", text.pageNoData));
         } else if (p.kind === "chart") {
           var spec = typeof raw.preset === "string" && hubui.specs && hubui.specs[raw.preset]
             ? hubui.specs[raw.preset](list, pgObj(raw.options) ? raw.options : {})
