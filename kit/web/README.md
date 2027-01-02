@@ -41,6 +41,8 @@ and the page's modules in plain JavaScript (`src/client`).
 - **From before 0.62.0, for an app with a `tests/pages.test.ts`: `phone: true` in its `probeApp`**, as in the template, once
   its pages fit a phone. Until then the test passes and its output says, page by page, what does not: a text squeezed, a
   block past the edge, a control too small for a finger.
+- **From before 0.86.0, for an app that gives its data to another one or reads another's: ask first** (« Giving data to another app »,
+  below). `linkedRoot` takes the place of `dataRoot` for that exchange: until the person says yes, nothing goes through.
 - **From before 0.67.0, for a hub, if you want it: its own copy of the server goes.** Take `src/app.ts`,
   `src/node/server.ts`, `tools/demo.ts`, `tests/app.test.ts`, `tests/hub.test.ts` and `tests/pages.test.ts` as in
   `kit/template-hub`, put back `search: true` and your own routes, and remove `src/node/serve.ts`. Nothing changes for one that keeps it.
@@ -119,6 +121,8 @@ and the page's modules in plain JavaScript (`src/client`).
 | `@hub/web-kit/client/vault` | the page's side (0.59.0), served under `/kit/vault.js`: `createVault()` (`create`, `open`, `close`, `changePhrase`, `subscribe`) and its `place()` for the records |
 | `@hub/web-kit/files`, `/files/node`, `/files/immich` | the files of the records (0.43.0, ADR-2026-12-25-kit-files, below): `FILES_MIGRATION`, `filesRoutes({ db, places, defaults, general, immich, ownerOf, mayChoose })`; `folderPlace(dir)`, `commonFiles({ app })`; `immichPlace()` |
 | `@hub/web-kit/client/files`, `/client/files-setting` | the page's side (0.43.0): `createFiles({ places })`, `appFiles()`, `artifactFiles()`, `memoryFiles()`, `refsIn`; `mountFilesSetting(el, { files })`, the setting « Où vont les fichiers » |
+| `@hub/web-kit/links/node` | the person's yes or no to each exchange between two apps (0.86.0, below): `linkedRoot({ from, to, topic })`, `linkState`, `answerLink`, `linksRoutes({ app, links, root, onAnswer })` (`GET` and `POST /api/app/links`). Node only. `src/links/links.py` is its reader for an app in Python |
+| `@hub/web-kit/client/links` | the page's side (0.86.0), served under `/kit/links.js`: `mountLinks(el, { asked, text })`, the question asked once and the setting « Apps reliées »; `LINKS_TEXT` |
 | `@hub/web-kit/client/saves` | since 0.69.0, a page's changes saved one after the other, a browser module served under `/kit/saves.js`: `createSaves()` gives `run(work)`, `track(promise)`, `waiting()`, `idle()`; the browser asks before a page with a change still waiting is closed (« A page on a slow server », below) |
 | `@hub/web-kit/client/typed` | since 0.56.1, what someone has typed and not saved, kept when a part of the page is drawn again, a browser module served under `/kit/typed.js`. `createTyped()`, once, as the page starts, gives `redraw(el, draw)` (what is typed in `el` and the focus are found again after `draw`), `saving(form)` as a save starts, which answers what to call once it is done (what was typed since stays), and `clear()` when another record or screen takes the place. A field is found again by its id, its `data-key`, or its name inside a form or a row that says who it is (`id`, `data-id`, `data-key`); one that cannot be told from another is left out, and so is a password. A page built on `/ui/gestures.js` has `data-keep` for one field at a time |
 | `@hub/web-kit/client/pictures` | a photo made small before it leaves the device (0.55.3), served under `/kit/pictures.js`: `smallPicture(file, { side, quality, most })` answers a JPEG file for `files.add`, 1600 pixels at most, upright, without the photo's position (its name is kept); `PictureError` (`unread`, `heavy`, `failed`), `fitted` |
@@ -1344,6 +1348,41 @@ got.fallback;   // null, or { why, detail, keys }: show it, or a silent ETL goes
 - **What the app wants**: `writeWants(root, "garden", "marche/cours", ["EUR/USD"])` says it to the ETL in the app's own folder.
   Public references alone: never a quantity, an amount or a note.
 - The ETL's side is `writeFeed({ root, topic, records })`, for a writer in TypeScript.
+
+### Giving data to another app (`@hub/web-kit/links/node`)
+
+An app gives another one the person's data only when they said yes, once per exchange (who gives, who reads, the topic). No answer
+is a no, and so is a file of answers that is damaged or of a newer format.
+
+```ts
+import { linkedRoot, linksRoutes } from "@hub/web-kit/links/node";
+const HARVEST = { from: "garden", to: "kitchen", topic: "garden/harvest" };
+routes.route("/", linksRoutes({ app: "garden", root: REPO,
+  links: [{ ...HARVEST, fromName: "Jardin", toName: "Cuisine", what: "les récoltes du mois, sans le lieu" }],
+  onAnswer: () => giveHarvest() }));                         // after a yes, give at once; the reader forgets its copy after a no
+function giveHarvest() {
+  const root = linkedRoot(HARVEST);                          // asked before each write, and by the reader before each read
+  if (root) write(feedPath(root, "garden", "personal", HARVEST.topic), feed);
+}
+```
+
+```js
+import { mountLinks } from "/kit/links.js";
+await mountLinks("#links-ask", { asked: true });             // the questions without an answer, where the person needs them
+await mountLinks("#links");                                  // in the settings: every exchange, and « Couper »
+```
+
+- **Both apps declare the exchange**, with the same three words: whichever is opened first asks, and the other one knows.
+- **The answers are in one file**, `app-links.json` in the brain's folder (`BRAIN_HOME`, else `~/.brain`), the same for an app the
+  hub starts and one opened by its icon (`contracts/schemas/app-links-1.schema.json`). They hold for one account of one computer.
+- **The folder is in that file too**, and it is the one to use for an exchange, not `dataRoot()`: the first yes takes the common
+  folder the app knows, else makes `app-shared` beside the file. So two apps started in different ways meet in the same place.
+- **A no erases the file that was given**, unless another app may still read that topic. The reader drops its own copy.
+- **Python**: copy `src/links/links.py` into the app; `linked_root("garden", "kitchen", "garden/harvest")`. The answers are written
+  by an app with the routes only.
+- This computer's own page alone may answer; elsewhere the question and the setting stay hidden. It is an agreement between the
+  person's apps, not a lock: a program of the same account can open these files.
+- Not for what Aqueduc collects: that has its own setting, `own` or `delegated` (above).
 
 ### The pages of a site (`@hub/web-kit/feeds/pages`, ADR-2026-12-28-kit-collected-pages)
 
