@@ -169,6 +169,7 @@ export function createSignIn(options = {}) {
   return {
     /**
      * A new account named `displayName` (with the host's code if it asks one) or, signed in, one more passkey for it.
+     * With `recovery`, a new account's answer holds the code to note (`{ user, recovery }`): showRecoveryCode() of ./account.js.
      * @param {{ displayName?: string, invite?: string, deviceLabel?: string }} [who]
      */
     async register({ displayName, invite, deviceLabel: label } = {}) {
@@ -207,6 +208,28 @@ export function createSignIn(options = {}) {
     /** Ends the account's sessions on every other device: `{ ended }`, how many. */
     async signOutElsewhere() {
       return post("logout/others");
+    },
+    /**
+     * Every passkey lost: the code noted makes another one on this device and signs in. Answers the new code to note, and until when
+     * the account is held: `{ user, recovery, until }`. @param {string} code @param {{ deviceLabel?: string }} [who]
+     */
+    async recover(code, { deviceLabel: label } = {}) {
+      const publicKey = creationOptions(await post("recover/options", { code }));
+      const cred = await device(() => credentials().create({ publicKey }));
+      try {
+        return await post("recover/verify", { code, response: registrationJSON(cred), deviceLabel: label });
+      } catch (e) {
+        await Promise.resolve().then(() => signal({ rpId: publicKey.rp.id, credentialId: cred.id })).catch(() => undefined);
+        throw e;
+      }
+    },
+    /** A new recovery code in place of the former: `{ code }`, given here alone. */
+    async drawRecovery() {
+      return sure(() => post("recovery"));
+    },
+    /** « This was not me »: puts out whoever came in by the code. Answers another one to note: `{ recovery }`. */
+    async undoRecovery() {
+      return sure(() => post("recover/undo"));
     },
     /** The account's open sessions: `[{ id, device, createdAt, expiresAt, current }]`, the newest first. */
     async sessions() {

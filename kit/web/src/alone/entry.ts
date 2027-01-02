@@ -12,7 +12,7 @@ const PASSING = ["auth_sessions", "auth_session_care", "auth_challenges", "door_
 /** The columns of a table of sessions, whatever its name: an older app keeps its own (accounts' `sessions` option). */
 const SESSION = ["token_hash", "user_id", "expires_at"];
 /** What lets a person in: today's rows, whole, for the accounts the store has. */
-const WAYS_IN = ["credentials", "common_accounts", "auth_devices"];
+const WAYS_IN = ["credentials", "common_accounts", "auth_devices", "auth_recovery", "auth_holds"];
 /** Where the app tells something: today's rows, whole, with or without accounts. An app one opens alone has these too. */
 const TOLD = ["push_subscriptions", "alert_ways"];
 

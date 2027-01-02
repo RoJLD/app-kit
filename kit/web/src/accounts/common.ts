@@ -270,6 +270,9 @@ export function commonAccount(accounts: Accounts, signIn: PasskeyAuth, options: 
     const purpose = b.purpose as Purpose;
     const userId = purpose === "join" ? await signIn.currentUser(c) : null;
     if (purpose === "join" && !userId) return c.json({ error: say.signedOut }, 401);
+    // Another way in is not for somebody a recovery code let in: it would outlive their hold.
+    const no = purpose === "join" ? await signIn.held(c) : null;
+    if (no) return no;
     const displayName = purpose === "sign-up" ? shortText(b.displayName) : null;
     if (displayName === undefined) return c.json({ error: say.name, field: "displayName" }, 400);
     // The account's id is drawn now: the invitation is held for it until the person is back.
@@ -319,6 +322,8 @@ export function commonAccount(accounts: Accounts, signIn: PasskeyAuth, options: 
   routes.post("/auth/common/leave", async (c) => {
     const userId = await signIn.currentUser(c);
     if (!userId) return c.json({ error: say.signedOut }, 401);
+    const no = await signIn.held(c);
+    if (no) return no;
     // Allowed with no provider set too. The passkey is checked in the write itself.
     const left = await db.run("DELETE FROM common_accounts WHERE user_id = ? AND EXISTS (SELECT 1 FROM credentials WHERE user_id = ?)", [userId, userId]);
     if (!left.changes && (await db.first("SELECT 1 AS x FROM common_accounts WHERE user_id = ?", [userId]))) return c.json({ error: say.ownKey }, 409);

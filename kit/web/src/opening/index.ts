@@ -62,6 +62,8 @@ export interface OpeningOptions {
   alarm?: SignInAlarm;
   /** The care of the sessions (accounts' SessionCare); the owner is then asked their passkey again before changing who gets in. */
   care?: SessionCare;
+  /** The way back in when every passkey is lost (accounts' RECOVERY_MIGRATION); needs `care`. */
+  recovery?: AccountsOptions["recovery"];
   /** @simplewebauthn/server. */
   lib: WebAuthnLib;
   /** The user id the app's data carries while nobody signs in; the owner's account takes it. "local" by default. */
@@ -94,7 +96,7 @@ export function createOpening(options: OpeningOptions): Opening {
   const { db, port } = options;
   const say: OpeningTexts = { ...OPENING_TEXTS, ...options.texts };
   const store = openingStore(db, options);
-  const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm, care: options.care });
+  const accounts = new Accounts(db, { now: options.now, trace: options.trace, alarm: options.alarm, care: options.care, recovery: options.recovery });
   tidyHourly(accounts);
   // This computer's own names (../server/node.ts says why each app may have one); no Node import here.
   const mine = (host: string) => host.endsWith(`:${port}`) && /^(127\.0\.0\.1|localhost|[a-z0-9][a-z0-9-]{0,62}\.localhost):\d+$/.test(host);
@@ -166,7 +168,7 @@ export function createOpening(options: OpeningOptions): Opening {
     // A write names the page's own address, as the sign-in's do.
     if (c.req.method !== "GET" && c.req.header("origin") !== doorOf(c.req.raw, await store.read())) return c.json({ error: "foreign origin" }, 403);
     if (c.req.method !== "GET") {
-      const no = await (await doorFor(c.req.raw)).door?.signIn.unsure(c);
+      const no = await (await doorFor(c.req.raw)).door?.signIn.unsure(c, { forGood: true }); // each of them gives or takes a way in
       if (no) return no;
     }
     return next();
@@ -222,7 +224,7 @@ export function createOpening(options: OpeningOptions): Opening {
       await accounts.note("refused-invite");
       return c.json({ error: say.key }, 401);
     }
-    await door.signIn.enter(c, user);
+    await door.signIn.enter(c, user, { sure: true });
     return c.json({ user: { id: user, displayName: await accounts.displayName(user) }, passkeys: (await accounts.passkeysOf(user)).length });
   });
 

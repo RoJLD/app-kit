@@ -7,6 +7,7 @@
 //   node tools/app.mjs update [--apply [--expect <commit>]]
 //   node tools/app.mjs uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply]
 //   node tools/app.mjs link --hub <hub folder> [--apply] | unlink [--apply]
+//   node tools/app.mjs rescue [<name or id>] [--at <https address>] [--apply]
 //   node tools/app.mjs access [me | phone | private | internet | key] [--at <https address>] [--name <your name>] [--apply]
 //
 // Exit 0 done, 1 failed, 2 refused with nothing changed (the lifecycle contract's codes).
@@ -24,6 +25,7 @@ import { placesOf } from "./everywhere.ts";
 import { filesBeside, keptData, register, uninstall } from "./uninstall.ts";
 import { closeData } from "./private.ts";
 import { copyFromPlace, firstStart, place, readPlace, restore, type PlaceContext } from "./place.ts";
+import { rescue } from "./rescue.ts";
 import { beginAsked, endAsked, faultOf, VersionMoved } from "./progress.ts";
 import { Hub, sameFolder } from "./hub.ts";
 import { Tailscale, type Resolve } from "./tailscale.ts";
@@ -47,7 +49,7 @@ export interface AloneOptions {
   addressWaitMs?: number;
 }
 
-const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|phone|private|internet|key] [--at <https address>] [--name <your name>] [--apply]";
+const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|phone|private|internet|key] [--at <https address>] [--name <your name>] [--apply] | rescue [<name or id>] [--at <https address>] [--apply]";
 
 /* v8 ignore start: real windows, opened by hand only */
 function showPage(url: string): void {
@@ -85,7 +87,7 @@ export async function runAlone(root: string, argv: readonly string[], options: A
     icon = v.icon === true;
     const command = positionals[0] ?? "status";
     const run = commands[command];
-    if (!run || positionals.length > (["access", "place", "restore"].includes(command) ? 2 : 1)) throw new Refused(`unknown command: ${positionals.join(" ")} (${USAGE})`);
+    if (!run || positionals.length > (["access", "place", "restore", "rescue"].includes(command) ? 2 : 1)) throw new Refused(`unknown command: ${positionals.join(" ")} (${USAGE})`);
     const port = v.port === undefined ? undefined : Number(v.port);
     let cfg = readConfig(root, port);
     if (!["status", "stop", "uninstall"].includes(command) && (await setApart(cfg, command === "open", exec, platform, (l) => say(`${cfg.app}: ${l}`)))) cfg = readConfig(root, port);
@@ -249,6 +251,12 @@ const commands: Record<string, (c: Context) => Promise<void>> = {
     if (where !== "here") throw new Refused(`the app lives at ${origin}: who comes in is set on its page there`);
     await access(cfg, { what, origin: at, name, apply }, new Tailscale(cfg, exec, platform, resolveName), say);
     if (what === "phone" && apply && (await answering(cfg)) !== "app") say("the app is stopped: start it (node tools/app.mjs open), then use the link");
+  },
+
+  async rescue({ cfg, platform, say, what, at, apply }) {
+    const { place: where, origin } = readPlace(cfg);
+    if (where !== "here") throw new Refused(`the app lives at ${origin}: its accounts are there, not in this folder`);
+    await rescue(cfg, { who: what, at, apply, here: hereOf(cfg, platform) }, say);
   },
 
   async place(c) {
