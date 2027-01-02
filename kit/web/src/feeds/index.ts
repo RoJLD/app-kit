@@ -68,7 +68,8 @@ const TOPIC = /^[a-z0-9]+(-[a-z0-9]+)*(\/[a-z0-9]+(-[a-z0-9]+)*)*$/;
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
-const isInstant = (v: unknown): v is string => typeof v === "string" && UTC.test(v) && !Number.isNaN(Date.parse(v));
+// A day that does not exist is none: Date.parse makes 3 March of 31 February, where the other languages refuse it.
+const isInstant = (v: unknown): v is string => typeof v === "string" && UTC.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 19) === v.slice(0, 19);
 
 /**
  * The common folder: the person's choice for this copy of the app (`node tools/app.mjs common`), else where `HUB_DATA` says,

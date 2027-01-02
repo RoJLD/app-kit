@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createAlerts } from "@hub/web-kit/alerts";
 import { loadWays, waysSetup } from "@hub/web-kit/alerts/node";
 import { privateData } from "@hub/web-kit/alone/private";
+import { copiesRoutes } from "@hub/web-kit/copies/node";
 import { devRoutes } from "@hub/web-kit/dev/node";
 import { hubRoutes } from "@hub/web-kit/hub/node";
 import { createPush } from "@hub/web-kit/push";
@@ -55,6 +56,8 @@ routes.route("/", hubRoutes({ app: "{id}" }));
 // /api/app/update. Nothing while the hub starts the app: its updates are the hub's.
 const update = createUpdate({ root: REPO, port: listen });
 routes.route("/", update.routes);
+// Where the last copy of the data is, for the page to say: GET /api/app/copies, on this PC only.
+routes.route("/", copiesRoutes({ root: REPO, port: listen }));
 // Web Push (ADR-038): the page subscribes with push.json's public key; the server sends once the private
 // key is in the brain's secrets store and push.json names a contact (install.ps1's step push, then its subject).
 const keys = loadPushKeys(REPO);
