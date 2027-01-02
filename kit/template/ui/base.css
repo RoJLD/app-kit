@@ -389,7 +389,7 @@
 :where(.ui-page-body) { min-width: 0; }
 :where(.ui-page-body > :first-child) { margin-top: 0; }
 :where(.ui-page-body > :last-child) { margin-bottom: 0; }
-:where(.ui-page-loading, .ui-page-error, .ui-page-unknown) { margin: 0; font-size: var(--ui-text-sm); }
+:where(.ui-page-loading, .ui-page-error, .ui-page-unknown, .ui-page-empty) { margin: 0; font-size: var(--ui-text-sm); }
 :where(.ui-page-error) { color: var(--ui-critical-text); }
 :where(.ui-page-stats) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: var(--ui-space-4); }
 :where(.ui-page-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-2); }
