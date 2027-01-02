@@ -54,6 +54,8 @@ feeds.write_json(feeds.feed_path(Path(sys.argv[2]), "garden", "personal", "garde
 for bad in (("../x", "open", "a"), ("a", "open", "../x"), ("a", "secret", "a")):
     try: feeds.feed_path(Path("."), *bad); out.append("taken")
     except ValueError: out.append("refused")
+feeds.MAX_BYTES = 10
+out.append(feeds.read_feed(Path(sys.argv[2]) / "0", "marche/cours", dt.timedelta(hours=48), now=now).why)
 print(json.dumps(out))
 `;
 
@@ -80,9 +82,9 @@ describe("the same files read in TypeScript and in Python", () => {
     if (python) expect(python[i]).toEqual(expected);
   });
 
-  it.runIf(PYTHON)("writes a whole file in its place, and refuses a name that leaves the folder", () => {
+  it.runIf(PYTHON)("writes a whole file in its place, and refuses a name that leaves the folder or a file too large", () => {
     expect(readFileSync(feedPath(root, "garden", "personal", "garden/harvest"), "utf8")).toBe('{"said": "été"}\n');
-    expect(python!.slice(cases.length)).toEqual(["refused", "refused", "refused"]);
+    expect(python!.slice(cases.length)).toEqual(["refused", "refused", "refused", "invalid"]);
   });
   it.runIf(process.env.CI)("has a Python to compare with", () => expect(PYTHON).toBeTruthy());
 });

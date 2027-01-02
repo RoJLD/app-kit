@@ -88,13 +88,13 @@ def write_json(path: Path, body: object) -> None:
 
 
 def read_body(path: Path, *, topic: str, owner: str, usage: str = "personal", max_age: dt.timedelta | None = None,
-              now: dt.datetime | None = None, max_bytes: int = MAX_BYTES) -> Body:
+              now: dt.datetime | None = None, max_bytes: int | None = None) -> Body:
     """One file whose version, topic, owner, usage and date hold, its records a list. No ``max_age``: what is held is
     still held however old the file is."""
     try:
         if not path.exists():
             return Body({}, None, "missing")
-        raw = json.loads(path.read_text(encoding="utf-8")) if path.stat().st_size <= max_bytes else None
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.stat().st_size <= (max_bytes or MAX_BYTES) else None
     except (OSError, ValueError, RecursionError):
         return Body({}, None, "invalid")
     v = raw.get("v") if isinstance(raw, dict) else None
