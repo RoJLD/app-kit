@@ -8,7 +8,7 @@
 //   node vendor/hub-web-kit/src/look/look.mjs [folder] --auto # a new app's, from its id: only while it wears the kit's own
 //
 // A look.css written by hand is never replaced without --replace. The colours of --auto are a start, not a choice:
-// « pnpm texts --all » says so until someone gives one (src/slop/slop.mjs, `couleur-tiree`).
+// « pnpm texts » fails until someone gives one (src/slop/slop.mjs, `sans-couleur`).
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";

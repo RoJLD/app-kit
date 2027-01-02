@@ -31,7 +31,7 @@ Une app faite avant cette commande l'ajoute à son `package.json` :
 | `enthousiasme` : le résultat, sans félicitations | Super, c'est enregistré ! | Enregistré |
 | `emoji` : ni à la place d'un mot, ni d'une icône | 📄 Voir la lettre | Voir la lettre |
 | `titre-degrade`, `degrade-violet` | un titre en dégradé indigo et rose | une couleur de l'app |
-| `sans-couleur` : une app a ses couleurs | le bleu et le gris du kit, noirs la nuit | `pnpm look --colour "#b4532a"`, une couleur de son sujet |
+| `sans-couleur` : une app a ses couleurs | le bleu et le gris du kit, noirs la nuit, ou une couleur tirée du nom de l'app | `pnpm look --colour "#b4532a"`, une couleur de son sujet |
 
 Pour les nombres, le kit a `hubui.count(n, "session")` : « 1 session », « 3 sessions ».
 
@@ -49,7 +49,6 @@ Ces signes sont souvent justes. Le contrôle les montre avec `--all` et ne fait 
 - `phrase` : plus de 35 mots. Coupe.
 - `contraste` : « X, pas Y ». À garder si quelqu'un peut vraiment confondre (« Brouillon, pas une facture »). Sinon, garde X.
 - `pas-seulement` : « pas seulement X, mais Y ». Garde Y.
-- `couleur-tiree` : les couleurs viennent du nom de l'app. Elles la distinguent, sans rien dire d'elle : choisis-en une.
 - `fond-du-kit` : seul l'accent est à l'app. Le fond, les panneaux et la barre sont encore les gris du kit.
 - `verre`, `surtitre` : flou derrière un panneau, petites capitales espacées. À garder s'ils servent à lire.
 

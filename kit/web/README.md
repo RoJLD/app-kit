@@ -46,6 +46,9 @@ and the page's modules in plain JavaScript (`src/client`).
 - **From before 0.67.0, for a hub, if you want it: its own copy of the server goes.** Take `src/app.ts`,
   `src/node/server.ts`, `tools/demo.ts`, `tests/app.test.ts`, `tests/hub.test.ts` and `tests/pages.test.ts` as in
   `kit/template-hub`, put back `search: true` and your own routes, and remove `src/node/serve.ts`. Nothing changes for one that keeps it.
+- **From before 0.88.0, for an app with a page: `pnpm texts` judges the colours its first page really loads.** It now also fails when
+  `web/look.css` is there and no page links it (add `<link rel="stylesheet" href="/look.css">` after the kit's), when the colours are still
+  those drawn from the app's name (`pnpm look --colour "#b4532a"`), and for an app delivered in one file.
 - **From before 0.70.0, for an app with a page: `pnpm texts` fails while the page wears the kit's own blue and grey.** Add
   `"look": "node vendor/hub-web-kit/src/look/look.mjs"` to the `scripts` of its `package.json`, then
   `pnpm look --colour "#b4532a"` with a colour of its subject, `pnpm icons`, and a higher `VERSION` in `web/sw.js`. An app
