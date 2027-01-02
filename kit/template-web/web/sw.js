@@ -4,9 +4,9 @@
 // once the network is back. The kit's server has this file asked for
 // again each time, so a new shell reaches the installed app. Raise VERSION with any change of SHELL; add the page's own files to SHELL.
 // It also shows the app's notifications (Web Push, ADR-038): the push and notificationclick handlers below.
-const VERSION = "{id}-shell-v12";
+const VERSION = "{id}-shell-v13";
 const OFFLINE = "/offline.html";
-const SHELL = ["/", "/index.html", "/app.js", OFFLINE, "/look.css", "/look.json", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png", "/devkit/devkit.js", "/ui/tokens.css", "/ui/base.css", "/ui/hubui.js", "/ui/hubui-forms.js", "/ui/motion.css", "/ui/motion.js", "/ui/words.js", "/ui/gestures.js", "/ui/status.js", "/ui/look.js", "/kit/push.js", "/kit/reads.js", "/kit/alerts.js", "/kit/panel.js", "/kit/update.js", "/kit/hubs.js", "/kit/hub-page.js", "/kit/hub-page.css"];
+const SHELL = ["/", "/index.html", "/app.js", OFFLINE, "/look.css", "/look.json", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png", "/devkit/devkit.js", "/ui/tokens.css", "/ui/base.css", "/ui/hubui.js", "/ui/hubui-forms.js", "/ui/motion.css", "/ui/motion.js", "/ui/words.js", "/ui/gestures.js", "/ui/status.js", "/ui/look.js", "/kit/push.js", "/kit/reads.js", "/kit/alerts.js", "/kit/panel.js", "/kit/update.js", "/kit/copies.js", "/kit/hubs.js", "/kit/hub-page.js", "/kit/hub-page.css"];
 const NEVER = ["/api/", "/auth/"];
 // How long the server is waited for when a copy is here; one that did not answer is then left alone as long: an opening
 // asks for its files one after the other, and Windows takes 2 s to refuse each while the server is off.

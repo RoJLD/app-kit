@@ -94,3 +94,6 @@ import("/kit/push.js")
 // An app that uses an AI lets its owner choose who provides it the same way: createAiChoice on the server
 // (vendor/hub-web-kit/README.md, « The choice of a provider »), then mountAiChoice("#ai") from /kit/ai-choice.js here.
 import("/kit/alerts.js").then(({ mountAlerts }) => mountAlerts("#alerts")).catch(() => undefined);
+
+// When the data was last copied on this computer, and where. Hidden on another device.
+import("/kit/copies.js").then(({ mountCopies }) => mountCopies("#copies")).catch(() => undefined);
