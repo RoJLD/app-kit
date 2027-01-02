@@ -15,3 +15,7 @@ test("every action, here and in a new app, is named by its commit, its version b
   assert.ok(uses.length >= 10);
   assert.deepEqual(uses.filter((l) => !/uses: [\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+(\.\d+)*$/.test(l)), []);
 });
+
+test("the kit says its version, which an app writes beside what it took", () => {
+  assert.match(readFileSync(join(REPO, "kit", "VERSION"), "utf8"), /^\d+\.\d+\.\d+\n$/);
+});
