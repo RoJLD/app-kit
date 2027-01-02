@@ -358,7 +358,7 @@
 :where(.ui-form) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); align-items: start; }
 :where(.ui-form-col, .ui-form-group, .ui-form-actions, .ui-form-wide, .ui-form-field:has(textarea)) { grid-column: 1 / -1; }
 :where(.ui-form-col) { display: grid; gap: var(--ui-space-4); }
-:where(.ui-form-row) { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: var(--ui-space-4); }
+:where(.ui-form-row) { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); align-items: start; gap: var(--ui-space-4); }
 :where(.ui-form-group) {
   display: grid; gap: var(--ui-space-4); margin: 0; padding: var(--ui-space-3) var(--ui-space-4) var(--ui-space-4);
   border: 1px solid var(--ui-line); border-radius: var(--ui-radius);
