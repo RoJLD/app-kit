@@ -23,7 +23,8 @@ If the first command says `EACCES` (Linux, macOS), your system keeps that folder
 in front. The other commands never need it.
 
 The app has colours of its own, drawn from its id. To give it one that comes from its subject, make it with
-`--colour "#b4532a"`, or run `pnpm look --colour "#b4532a"` then `pnpm icons` in its folder.
+`--colour "#b4532a"`, or run `pnpm look --colour "#b4532a"` then `pnpm icons` in its folder. Until then `pnpm texts`, and the app's CI with
+it, says that nobody chose its colours.
 
 If port 8820 is taken, make the app with `--port 8830`, or start it with `pnpm start --port 8830`.
 

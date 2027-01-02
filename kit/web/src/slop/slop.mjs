@@ -12,7 +12,7 @@
 // not read), so a CI can run it. « À relire » (shown with --all): signs that are often right as they are; they never fail.
 // An exception goes in the app's slop.json, with its reason: { "allowed": { "a piece of the text": "why it stays" } }
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { wears } from "../look/look.mjs";
 
@@ -251,27 +251,45 @@ function* walk(dir, top = false) {
 }
 
 /**
- * A page on the kit's colours (it loads ui/tokens.css) that gave itself none: it looks like every other new app, grey and
- * blue, black by night. Read in the app's own styles, wherever they are.
+ * The styles a page really loads: its own <style>, and the app's files its links name. A sheet that is only there, linked by
+ * no page, dresses nobody. The kit's (ui/) say nothing of the app.
+ * @param {string} path @param {string} html @param {string} top the folder the site's addresses start from
+ */
+function stylesOf(path, html, top) {
+  const own = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1] ?? "");
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!/\brel\s*=\s*["']?[^"'>]*\bstylesheet\b/i.test(tag)) continue;
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    const at = (href?.[1] ?? href?.[2] ?? href?.[3] ?? "").replace(/[?#].*$/, "");
+    if (!at || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(at) || /^(?:\.?\/)?(?:ui|kit)\//.test(at)) continue;
+    const file = at.startsWith("/") ? join(top, at) : join(dirname(path), at);
+    if (statSync(file, { throwIfNoEntry: false })?.isFile()) own.push(readFileSync(file, "utf8"));
+  }
+  return own.join("\n");
+}
+
+/** Where a page takes the kit's colours from: its link to ui/tokens.css, or that file written in it (an app in one file). @param {string} html */
+const onTheKit = (html) => /<link\b[^>]*\bui\/tokens\.css[^>]*>/i.exec(html) ?? /--ui-accent\s*:\s*light-dark\(\s*#1b64be\s*,\s*#6aabf1\s*\)/i.exec(html);
+
+/**
+ * A page on the kit's colours that nobody gave any: it looks like every other new app, grey and blue, black by night, or in a
+ * colour its name drew. One finding for the app, on its first page (index.html before the others).
  * @param {string} root @param {string[]} tops @returns {(Finding & { file: string })[]}
  */
 function lookFaults(root, tops) {
-  let page = null, css = "";
   for (const top of tops.length ? tops.filter((t) => t !== "src") : ["."]) {
-    for (const path of walk(join(root, top), top === ".")) {
-      if (!/\.(?:html?|css)$/.test(path)) continue;
-      const src = readFileSync(path, "utf8");
-      css += `${src}\n`;
-      /** @type {RegExpExecArray | null} */
-      const link = page ? null : /<link\b[^>]*\bui\/tokens\.css[^>]*>/i.exec(src.replace(/<!--[\s\S]*?-->/g, blank));
-      if (link) page = { file: relative(root, path).replaceAll("\\", "/"), line: src.slice(0, link.index).split("\n").length, text: link[0] };
+    const pages = [...walk(join(root, top), top === ".")].filter((path) => /\.html?$/.test(path));
+    for (const path of pages.sort((a, b) => Number(/index\.html?$/.test(b)) - Number(/index\.html?$/.test(a)))) {
+      const src = readFileSync(path, "utf8"), html = src.replace(/<!--[\s\S]*?-->/g, blank), from = onTheKit(html);
+      if (!from) continue;
+      const page = { file: relative(root, path).replaceAll("\\", "/"), line: src.slice(0, from.index).split("\n").length, text: from[0] };
+      const now = wears(stylesOf(path, html, join(root, top)));
+      if (!now.own) return [{ ...page, rule: "sans-couleur", sure: true, says: "La page porte le bleu et le gris du kit, comme toute app neuve : donne-lui une couleur de son sujet (pnpm look --colour \"#b4532a\"), et charge web/look.css après les styles du kit." }];
+      if (now.drawn) return [{ ...page, rule: "sans-couleur", sure: true, says: "Les couleurs viennent du nom de l'app, personne ne les a choisies : donne-lui-en une de son sujet (pnpm look --colour \"#b4532a\")." }];
+      if (!now.ground) return [{ ...page, rule: "fond-du-kit", sure: false, says: "Seul l'accent est à l'app : le fond, les panneaux et la barre sont les gris du kit, noirs la nuit." }];
+      return [];
     }
   }
-  if (!page) return [];
-  const now = wears(css);
-  if (!now.own) return [{ ...page, rule: "sans-couleur", sure: true, says: "L'app porte le bleu et le gris du kit, comme toute app neuve : donne-lui une couleur de son sujet (pnpm look --colour \"#b4532a\")." }];
-  if (now.drawn) return [{ ...page, rule: "couleur-tiree", sure: false, says: "Les couleurs viennent du nom de l'app : choisis-en une de son sujet (pnpm look --colour \"#b4532a\")." }];
-  if (!now.ground) return [{ ...page, rule: "fond-du-kit", sure: false, says: "Seul l'accent est à l'app : le fond, les panneaux et la barre sont les gris du kit, noirs la nuit." }];
   return [];
 }
 

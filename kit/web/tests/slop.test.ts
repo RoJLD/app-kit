@@ -151,8 +151,10 @@ it("a new app starts with nothing to correct, once it has its colours", () => {
   const app = appOf({});
   cpSync(join(template, "web"), join(app, "web"), { recursive: true });
   dress(app, { auto: true });
+  // Drawn from its name, a colour is nobody's choice.
+  expect(checkApp(app).filter((f) => f.sure).map((f) => f.rule)).toEqual(["sans-couleur"]);
+  dress(app, { colour: "#b4532a" });
   expect(checkApp(app).filter((f) => f.sure)).toEqual([]);
-  expect(checkApp(app).map((f) => f.rule)).toContain("couleur-tiree");
 });
 
 it("a page left in the kit's colours is named, one with its own is not", () => {
@@ -167,4 +169,19 @@ it("a page left in the kit's colours is named, one with its own is not", () => {
   expect(found({ "web/index.html": `${page}<style>:root{--ui-accent:#b4532a;--ui-bar:#5a2310}</style>` })).toEqual([]);
   expect(found({ "web/index.html": "<p>Bonjour</p>" })).toEqual([]);
   expect(found({ "web/index.html": `<!-- ${page} -->` })).toEqual([]);
+});
+
+it("judges the colours a page loads, not the ones of a file beside it", () => {
+  const rust = ":root { --ui-accent: #b4532a; --ui-bg: #fff8f2; }", kit = '<link rel="stylesheet" href="/ui/tokens.css">';
+  expect(found({ "web/index.html": kit, "web/look.css": rust })).toEqual(["sans-couleur web/index.html"]);
+  expect(found({ "web/index.html": `${kit}<!-- <link rel="stylesheet" href="/look.css"> -->`, "web/look.css": rust })).toEqual(["sans-couleur web/index.html"]);
+  for (const href of ['"/look.css"', "'look.css?v=2'", "./look.css"]) expect(found({ "web/index.html": `${kit}<link href=${href} rel=stylesheet>`, "web/look.css": rust }), href).toEqual([]);
+  // The first page speaks for the app: the one shown without a network keeps the kit's colours, for it loads nothing.
+  expect(found({ "web/a.html": kit, "web/index.html": `${kit}<link rel="stylesheet" href="/look.css">`, "web/look.css": rust })).toEqual([]);
+});
+
+it("reads an app delivered in one file, the kit's colours written in it", () => {
+  const tokens = ":root{--ui-bg:#fafafa;--ui-accent: light-dark(#1b64be, #6aabf1)}";
+  expect(found({ "index.html": `<style>${tokens}</style>` })).toEqual(["sans-couleur index.html"]);
+  expect(found({ "index.html": `<style>${tokens}</style><style>:root{--ui-accent:#b4532a;--ui-bg:#fff8f2}</style>` })).toEqual([]);
 });
