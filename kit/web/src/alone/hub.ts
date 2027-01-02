@@ -2,7 +2,7 @@
 // from here; the app's data does not move.
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { execFile, type Exec, type ExecResult } from "../ai/node.ts";
 import { Refused, type AloneConfig, type Link } from "./config.ts";
 
@@ -51,6 +51,18 @@ export class Hub {
       throw new Error(`the hub's answer is not readable: ${r.out.trim()}`);
     }
     return typeof said.value === "string" ? said.value.replace(/^~(?=$|[\\/])/, homedir()) : null;
+  }
+
+  /** The hub's common folder on this machine; null when it has none, or is from before it had one. */
+  async commonFolder(): Promise<string | null> {
+    const r = await this.run(["config", "data.root", "-Json"]);
+    try {
+      const { value } = JSON.parse(r.out.slice(Math.max(r.out.search(/^\{/m), 0))) as { value?: unknown };
+      const at = r.code === 0 && typeof value === "string" ? value.replace(/^~(?=$|[\\/])/, homedir()) : null;
+      return at && isAbsolute(at) ? at : null;
+    } catch {
+      return null;
+    }
   }
 
   async add(cfg: AloneConfig): Promise<void> {

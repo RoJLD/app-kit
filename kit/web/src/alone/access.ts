@@ -91,8 +91,17 @@ async function phone(s: OpeningStore, cfg: AloneConfig, ask: AccessAsk, tailscal
   say(`opened to your own devices at ${at}, by Tailscale, never to the internet. Closing it: access me --apply`);
   if (way === "tcp" && keyOpenToOthers(certificateFolder())) say(`other accounts of this computer can read the certificate's key: chmod 600 ${join(certificateFolder(), "tls.key")}`);
   if (until) say(`its certificate ends on ${until.toISOString().slice(0, 10)}: the app takes the renewed one by itself`);
-  say("with Tailscale on in the phone, point its camera here: your way in, for ten minutes and one use");
-  sayLink(`${at}/#key=${await s.ownerKey()}`, say);
+  // A phone whose Tailscale is asleep or stuck shows a black page, and nothing there says why: asked before the code is drawn.
+  const phones = await tailscale.phones();
+  if (phones === "silent" || phones === "none") {
+    say(phones === "none"
+      ? "no code is drawn: your private network has no phone of yours. Install Tailscale on it and sign in with the same account, then ask again"
+      : "no code is drawn: your phone does not answer by Tailscale, and the page would stay black. On the phone, open Tailscale, turn it off then on, keep the screen lit, then ask again");
+    say(`for another of your devices, your way in, for ten minutes and one use: ${at}/#key=${await s.ownerKey()}`);
+  } else {
+    say("with Tailscale on in the phone, point its camera here: your way in, for ten minutes and one use");
+    sayLink(`${at}/#key=${await s.ownerKey()}`, say);
+  }
   // An app started before the certificate came, or whose door found its port taken, has none.
   if (way === "tcp" && (await answering(cfg)) === "app" && !(await listens(doorPort(cfg.port)))) say("the app runs without its https door: stop it and open it again (node tools/app.mjs stop, then open), then use the link; data/server.log says why if it stays so");
 }

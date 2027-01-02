@@ -32,6 +32,9 @@ const portOf = (to: string | undefined): number | null => {
   return m ? Number(m[1]) : null;
 };
 
+/** Whether the owner's phones can open an address of the private network: one answers, none does, there is none, or Tailscale does not say. */
+export type Phones = "answers" | "silent" | "none" | "unknown";
+
 /** By which way: Tailscale's own https, or the app's door. */
 type Way = "https" | "tcp";
 
@@ -134,6 +137,22 @@ export class Tailscale {
     if (now === "internet") throw new Refused(`Tailscale Funnel gives the app to the whole internet, on port ${at.join(" and ")}. Close it first: ${close} (tailscale serve status shows it)`);
     if (now === "other") throw new Refused(`Tailscale already serves something else on port ${port} (tailscale serve status shows it)`);
     return now;
+  }
+
+  /**
+   * Asks the owner's phones through the private network itself (`--tsmp`), as a page would be carried: a plain
+   * `tailscale ping` can answer while the phone's tunnel brings nothing, and the page then stays black. Nothing is
+   * sent to the phone's apps.
+   */
+  async phones(): Promise<Phones> {
+    interface Device { OS?: string; UserID?: number; ShareeNode?: boolean; TailscaleIPs?: string[] | null }
+    const s = await this.#read<{ Self?: Device; Peer?: Record<string, Device> | null }>("status", "--json").catch(() => null);
+    if (!s?.Self || s.Self.UserID === undefined) return "unknown";
+    const mine = s.Self.UserID;
+    const at = Object.values(s.Peer ?? {}).filter((d) => /^(ios|android)$/i.test(d.OS ?? "") && d.UserID === mine && !d.ShareeNode).flatMap((d) => d.TailscaleIPs?.[0] ?? []);
+    if (!at.length) return "none";
+    const said = await Promise.all(at.map((ip) => this.#run(["ping", "--tsmp", "--c", "2", "--timeout", "3s", ip], 10_000)));
+    return said.some((r) => r?.code === 0) ? "answers" : "silent";
   }
 
   /** Carries the address to the app, to the private network alone, computer restarted or not. */

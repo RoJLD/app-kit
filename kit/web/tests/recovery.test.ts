@@ -241,8 +241,9 @@ describe("from the computer that runs the app", () => {
       expect(await h.accounts.recoveryOf(late)).toBeNull();
       h.raw.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       expect(asToday(copy, store)).toBe(true);
-      const old = new Accounts(sqliteDb(openSqlite(copy)), { care: {}, recovery: true });
+      const again = openSqlite(copy), old = new Accounts(sqliteDb(again), { care: {}, recovery: true });
       expect([await old.recoveryOf(first), await old.recoveryOf(back.recovery)]).toEqual([null, "user-1"]);
+      for (const db of [again, h.raw]) db.close(); // Windows keeps the files of an open store
     } finally {
       vi.unstubAllEnvs();
       rmSync(root, { recursive: true, force: true });

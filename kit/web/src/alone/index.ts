@@ -7,18 +7,20 @@
 //   node tools/app.mjs update [--apply [--expect <commit>]]
 //   node tools/app.mjs uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply]
 //   node tools/app.mjs link --hub <hub folder> [--apply] | unlink [--apply]
+//   node tools/app.mjs common [<folder>|none|hub] [--apply]
 //   node tools/app.mjs rescue [<name or id>] [--at <https address>] [--apply]
 //   node tools/app.mjs access [me | phone | private | internet | key] [--at <https address>] [--name <your name>] [--apply]
 //
 // Exit 0 done, 1 failed, 2 refused with nothing changed (the lifecycle contract's codes).
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { execFile, type Exec } from "../ai/node.ts";
 import { OpeningRefused } from "../opening/state.ts";
 import { access, accessLine, ownerKeyOf, withdraw } from "./access.ts";
 import { apartOf, isPackage, putApart } from "./apart.ts";
+import { chosen, commonFolder, remember, remembered } from "./common.ts";
 import { hereOf, readConfig, readLink, Refused, writeLink, type AloneConfig } from "./config.ts";
 import { closeCopies, copiesOf, copyFolder, copyStore, dailyCopy, folderCopiesOf, proveCopy, readMarks } from "./copies.ts";
 import { placesOf } from "./everywhere.ts";
@@ -49,7 +51,7 @@ export interface AloneOptions {
   addressWaitMs?: number;
 }
 
-const USAGE = "status | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|phone|private|internet|key] [--at <https address>] [--name <your name>] [--apply] | rescue [<name or id>] [--at <https address>] [--apply]";
+const USAGE = "status | common [<folder>|none|hub] [--apply] | open [--no-window] | stop | copy [--daily] | restore [<copy>] [--apply] | place [here|network|cloudflare|server|key] [--at <https address>] [--name <your name>] [--from <copy>] [--apply|--rehearse] | update [--apply [--expect <commit>]] | uninstall [--erase-data <app> | --erase-everywhere <app>] [--apply] | link --hub <folder> [--apply] | unlink [--apply] | access [me|phone|private|internet|key] [--at <https address>] [--name <your name>] [--apply] | rescue [<name or id>] [--at <https address>] [--apply]";
 
 /* v8 ignore start: real windows, opened by hand only */
 function showPage(url: string): void {
@@ -87,7 +89,7 @@ export async function runAlone(root: string, argv: readonly string[], options: A
     icon = v.icon === true;
     const command = positionals[0] ?? "status";
     const run = commands[command];
-    if (!run || positionals.length > (["access", "place", "restore", "rescue"].includes(command) ? 2 : 1)) throw new Refused(`unknown command: ${positionals.join(" ")} (${USAGE})`);
+    if (!run || positionals.length > (["access", "place", "restore", "rescue", "common"].includes(command) ? 2 : 1)) throw new Refused(`unknown command: ${positionals.join(" ")} (${USAGE})`);
     const port = v.port === undefined ? undefined : Number(v.port);
     let cfg = readConfig(root, port);
     if (!["status", "stop", "uninstall"].includes(command) && (await setApart(cfg, command === "open", exec, platform, (l) => say(`${cfg.app}: ${l}`)))) cfg = readConfig(root, port);
@@ -225,6 +227,12 @@ async function showApp({ cfg, show, platform }: Context): Promise<void> {
   show(`${hereOf(cfg, platform)}/${key ? `#key=${key}` : ""}`);
 }
 
+/** Where the app reads what the others publish, and who said so. */
+function commonLine(root: string): string {
+  const at = commonFolder(root), own = chosen(root) !== undefined;
+  return at ? `common folder: ${at} (${own ? "your choice" : "the hub's"})` : `no common folder${own ? " (your choice)" : ""}: the app collects by itself`;
+}
+
 const commands: Record<string, (c: Context) => Promise<void>> = {
   open,
 
@@ -232,6 +240,7 @@ const commands: Record<string, (c: Context) => Promise<void>> = {
     const at = await exec("git", ["log", "-1", "--format=%h %cs"], { cwd: cfg.root });
     say(`version ${at.code === 0 ? at.out.trim() : "unknown (not a git clone)"}, in ${cfg.root}`);
     say(hub ? `linked to the hub in ${hub.link.hub}${hub.there ? "" : " (which is not there)"}` : "alone");
+    if (hub || chosen(cfg.root) !== undefined) say(commonLine(cfg.root));
     const who = await answering(cfg);
     say(who === "app" ? `running on ${hereOf(cfg, platform)}/` : who === "other" ? `stopped, and another program uses port ${cfg.port}` : "stopped");
     const { place: where, origin } = readPlace(cfg);
@@ -370,8 +379,18 @@ const commands: Record<string, (c: Context) => Promise<void>> = {
     if (!c.apply) return say(`${known ? "already in the hub" : `would add this folder to the hub in ${hub.link.hub}`}; the data stays in ${dataOf(cfg)}. --apply does it`);
     if (!known) await hub.add(cfg);
     await stopServer(cfg, c.exec, c.platform); // started alone: the next opening is the hub's
-    writeLink(cfg.root, hub.link);
+    writeLink(cfg.root, hub.link, await hub.commonFolder());
     say(`linked to the hub in ${hub.link.hub}; the data stays in ${dataOf(cfg)}`);
+  },
+
+  async common({ cfg, say, what, apply }) {
+    if (what === undefined) return say(commonLine(cfg.root));
+    if (what !== "none" && what !== "hub" && !(isAbsolute(what) && existsSync(what) && statSync(what).isDirectory())) throw new Refused("the common folder must be the full path of a folder that is there, or none, or hub");
+    const { data: _, ...rest } = remembered(cfg.root);
+    const next = what === "hub" ? rest : { ...rest, data: what === "none" ? null : what };
+    if (!apply) return say(`would take ${what === "none" ? "no common folder" : what === "hub" ? "the hub's common folder, or none while it is alone" : `the common folder ${what}`}, whoever opens the app. --apply does it`);
+    remember(cfg.root, next);
+    say(`${commonLine(cfg.root)}. Stop the app and open it again for it to count`);
   },
 
   async unlink(c) {

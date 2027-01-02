@@ -3,10 +3,11 @@
 // (data/alone.json). No dependency and only Node's own modules in the whole folder: it runs before the app's
 // dependencies are installed, and while an update replaces them.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { atMostOf, type Level } from "../opening/state.ts";
 import { apartOf, brainHome, dataIs, isPackage } from "./apart.ts";
+import { remember, remembered } from "./common.ts";
 
 /** Something this command will not do, said to its reader: exit 2, nothing was changed. */
 export class Refused extends Error {}
@@ -126,16 +127,13 @@ export interface Link {
   machine?: string;
 }
 
-const linkFile = (root: string) => join(root, "data", "alone.json");
-
 export function readLink(root: string): Link | null {
-  if (!existsSync(linkFile(root))) return null;
-  const raw = JSON.parse(readFileSync(linkFile(root), "utf8")) as Partial<Link>;
+  const raw = remembered(root);
   return typeof raw.hub === "string" ? { hub: raw.hub, ...(typeof raw.machine === "string" ? { machine: raw.machine } : {}) } : null;
 }
 
-export function writeLink(root: string, link: Link | null): void {
-  if (!link) return rmSync(linkFile(root), { force: true });
-  mkdirSync(join(root, "data"), { recursive: true });
-  writeFileSync(linkFile(root), JSON.stringify(link, null, 2) + "\n", "utf8");
+/** Keeps the link, with the hub's common folder; null takes it off. The person's own choice of a folder stays. */
+export function writeLink(root: string, link: Link | null, hubData: string | null = null): void {
+  const { data } = remembered(root);
+  remember(root, { ...(link ?? {}), ...(link && hubData ? { hub_data: hubData } : {}), data });
 }
